@@ -75,8 +75,13 @@ function leftCalls(
  * alone, then skipping it, and the job makes each attempt a step of its own,
  * each reading afresh, so a worker that took five minutes to fail is not
  * repeated inside one step and attempts survive a restart. No refused window
- * keeps a workspace's calls pending. After a run stores anything, or the call
- * an attempt named turns out to be gone, the next starts from the normal size.
+ * keeps a workspace's calls pending. A refused whole attempt with more than
+ * one call remembers the halved size (floored at 16) for three times that
+ * refusal's duration; after a run stores anything, or the call an attempt
+ * named turns out to be gone, the next step asks with no size so the service
+ * starts from the remembered size (doubling back on full runs once the hold
+ * ends, or clearing a floor-sized row when `proofs-only`/`skip` resolves one
+ * bad call).
  *
  * A wake that arrives while an arrival run is live is skipped, and its call
  * may have come after the ledger was last read. So every run that ends the
@@ -235,7 +240,13 @@ function createLinkingFunction(
           async () => {
             const started = performance.now();
             inngest.logger.info(
-              { attemptKind: asked?.kind ?? 'whole', stepIndex: index },
+              {
+                attemptKind: asked?.kind ?? 'whole',
+                ...(asked?.kind === 'whole'
+                  ? { maxCalls: asked.maxCalls }
+                  : {}),
+                stepIndex: index,
+              },
               'journey linking attempt started',
             );
             const answer = await withDatabaseErrorTranslation(() =>
@@ -248,6 +259,7 @@ function createLinkingFunction(
                     `The linker refused its window (${answer.refusal}): ${answer.detail}`,
                   ),
                   next: answer.next.kind,
+                  maxCalls: answer.maxCalls,
                 },
                 'Journey linker refused an attempt',
               );
@@ -267,9 +279,11 @@ function createLinkingFunction(
                     }
                   : {}),
                 // A run that linked, or whose window was refused, also says
-                // where that time went: the raw store, PostgreSQL or the worker.
+                // its whole-window size and where that time went: the raw
+                // store, PostgreSQL or the worker.
                 ...(answer.kind === 'linked' || answer.kind === 'fall-back'
                   ? {
+                      maxCalls: answer.maxCalls,
                       readNewEventsMs: answer.readNewEventsMs,
                       readReachableMs: answer.readReachableMs,
                       readMembersMs: answer.readMembersMs,

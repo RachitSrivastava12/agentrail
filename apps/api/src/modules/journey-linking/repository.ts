@@ -193,6 +193,92 @@ export async function findLatestRunId(
   return row?.id ?? null;
 }
 
+/**
+ * The workspace's remembered whole-window call cap and hold deadline, or null
+ * when none is stored and a run starts from the normal cap.
+ */
+export async function findWindowLimit(
+  executor: DatabaseExecutor,
+  scope: WorkspaceScope,
+): Promise<{ readonly maxCalls: number; readonly holdUntil: Date } | null> {
+  const row = await executor
+    .selectFrom('journey_linking_window_limits')
+    .select(['max_calls', 'hold_until'])
+    .where('org_id', '=', scope.orgId)
+    .where('workspace_id', '=', scope.workspaceId)
+    .executeTakeFirst();
+  return row === undefined
+    ? null
+    : { maxCalls: row.max_calls, holdUntil: row.hold_until };
+}
+
+/**
+ * Remembers a whole-window call cap and hold deadline after a refusal. Keeps
+ * the later hold deadline on conflict so a short refusal cannot cut a longer
+ * refusal's hold.
+ */
+export async function saveWindowLimit(
+  executor: DatabaseExecutor,
+  input: WorkspaceScope & {
+    readonly maxCalls: number;
+    readonly holdUntil: Date;
+  },
+): Promise<void> {
+  await executor
+    .insertInto('journey_linking_window_limits')
+    .values({
+      org_id: input.orgId,
+      workspace_id: input.workspaceId,
+      max_calls: input.maxCalls,
+      hold_until: input.holdUntil,
+    })
+    .onConflict((conflict) =>
+      conflict.columns(['org_id', 'workspace_id']).doUpdateSet({
+        max_calls: input.maxCalls,
+        hold_until: sql<Date>`greatest(journey_linking_window_limits.hold_until, excluded.hold_until)`,
+      }),
+    )
+    .execute();
+}
+
+/**
+ * Raises a remembered whole-window call cap after a full stored whole run,
+ * only if the stored row still holds the cap that run read. Leaves
+ * `hold_until` untouched so subsequent full runs double without waiting again.
+ */
+export async function raiseWindowLimit(
+  executor: DatabaseExecutor,
+  input: WorkspaceScope & {
+    readonly expectedMaxCalls: number;
+    readonly nextMaxCalls: number;
+  },
+): Promise<void> {
+  await executor
+    .updateTable('journey_linking_window_limits')
+    .set({ max_calls: input.nextMaxCalls })
+    .where('org_id', '=', input.orgId)
+    .where('workspace_id', '=', input.workspaceId)
+    .where('max_calls', '=', input.expectedMaxCalls)
+    .execute();
+}
+
+/**
+ * Removes a workspace's remembered whole-window call cap only while the row
+ * still holds `expectedMaxCalls` (either reaching the normal cap or clearing a
+ * floor-sized row after a `proofs-only` or `skip` run).
+ */
+export async function deleteWindowLimit(
+  executor: DatabaseExecutor,
+  input: WorkspaceScope & { readonly expectedMaxCalls: number },
+): Promise<void> {
+  await executor
+    .deleteFrom('journey_linking_window_limits')
+    .where('org_id', '=', input.orgId)
+    .where('workspace_id', '=', input.workspaceId)
+    .where('max_calls', '=', input.expectedMaxCalls)
+    .execute();
+}
+
 /** One page's rows: a bounded response however large the backlog. */
 export const READ_PAGE = 1_000;
 

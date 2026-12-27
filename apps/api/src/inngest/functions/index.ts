@@ -991,6 +991,7 @@ export function createIntegrationFunctions(input: {
 
 import type { LinkingEngine } from '../../ports/linking-engine.js';
 import {
+  JourneyLinkRefusedError,
   createJourneyLinkingService,
   createJourneyRelabelService,
   type SettledPruneReader,
@@ -1140,7 +1141,9 @@ export function createJourneyLinkingFunctions(input: {
     reportFailure: (error) => {
       input.inngest.logger.error(
         { err: error },
-        'Journey linking skipped a call',
+        error instanceof JourneyLinkRefusedError
+          ? 'Journey linking skipped a call'
+          : error.message,
       );
       reportException(input.telemetry, error);
     },
