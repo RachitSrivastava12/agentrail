@@ -7,8 +7,15 @@ import { pipelineModeCaptureRouting } from '../../src/adapters/raw-store/capture
 import { createPostgresRawStore } from '../../src/adapters/raw-store/postgres.js';
 import { createJourneyIngestService } from '../../src/modules/journey-ingest/ingest-service.js';
 import { insertSource } from '../../src/modules/journey-ingest/repository.js';
+import type {
+  TelemetryLog,
+  TelemetrySpan,
+} from '../../src/modules/journey-ingest/otlp-schema.js';
 import { storedSecret } from '../../src/modules/journey-ingest/service.js';
-import { createJourneyLinkingService } from '../../src/modules/journey-linking/service.js';
+import {
+  createJourneyLinkingService,
+  type LinkAttempt,
+} from '../../src/modules/journey-linking/service.js';
 import {
   withDatabaseHooks,
   type DatabaseHooks,
@@ -31,6 +38,9 @@ const crawled = '1'.repeat(32);
 const signedIn = '2'.repeat(32);
 const linkedAtTheEdge = '3'.repeat(32);
 const proxied = '4'.repeat(32);
+const signingUp = '5'.repeat(32);
+const callingTool = '6'.repeat(32);
+const user = { kind: 'user', id: 'user-1', actingUserId: null } as const;
 
 /** An app server's step inside a request something else received first. */
 function appStep(
@@ -64,20 +74,86 @@ const EVENTS: readonly IngestEvent[] = [
   appStep('visit', crawled, CRAWLER),
   appStep('helper', crawled, 'node'),
   appStep('page', crawled, CRAWLER, { surface: 'browser' }),
-  appStep('signed-in', signedIn, CRAWLER, {
-    principal: { kind: 'user', id: 'user-1', actingUserId: null },
-  }),
+  appStep('signed-in', signedIn, CRAWLER, { principal: user }),
   appStep('its-helper', signedIn, 'node'),
+  appStep('sign-up', signingUp, 'node', { surface: 'auth', principal: user }),
+  appStep('helps-sign-up', signingUp, 'node'),
+  appStep('tool-call', callingTool, 'node', { surface: 'mcp' }),
+  appStep('api-of-tool', callingTool, 'node'),
   { ...edge, surface: 'edge', span: { ...edge.span!, parentSpanId: null } },
   appStep('behind-edge', linkedAtTheEdge, 'curl/8.7.1'),
   appStep('behind-proxy', proxied, CRAWLER),
 ];
 
-/** Sends the events in one call, links them, and says what the run did. */
-async function linkIn(core: DatabaseRuntime, mode: RawPipelineMode) {
+type Core = DatabaseRuntime;
+
+const RESOURCE = {
+  schemaVersion: 1,
+  serviceName: 'api',
+  serviceInstanceId: 'api-1',
+  componentName: 'node',
+  componentVersion: 'test',
+  hashKeyId: '0123456789abcdef',
+  surfaces: ['http'],
+} as const;
+
+/** The span record a server SDK exports beside this step. */
+function spanOf(step: IngestEvent): TelemetrySpan {
+  const { traceId, spanId, parentSpanId } = step.span!;
+  return {
+    ...RESOURCE,
+    traceId,
+    spanId,
+    parentSpanId,
+    name: 'GET /work',
+    kind: 2,
+    start: NOW.getTime() - 60_000,
+    end: NOW.getTime() - 59_980,
+    scopeName: null,
+    links: [],
+    entryEventId: step.id,
+    errorType: null,
+    status: 0,
+  };
+}
+
+/** A log line written outside any request. */
+const LOG: TelemetryLog = {
+  ...RESOURCE,
+  recordId: 'startup',
+  traceId: null,
+  spanId: null,
+  timestamp: NOW.getTime() - 60_000,
+  severityNumber: 9,
+  severityText: null,
+  eventName: null,
+  errorType: null,
+  body: null,
+};
+
+/** The store the runs ask: a crawler opened every trace here but the proxy's. */
+function rawReaderOf(crawlerTraces: RawEventStore['crawlerTraces']) {
+  return {
+    query: () => Promise.reject(new Error('not used')),
+    streamQuery: () => {
+      throw new Error('not used');
+    },
+    openRawStore: (executor: Parameters<typeof createPostgresRawStore>[0]) => ({
+      ...createPostgresRawStore(executor),
+      crawlerTraces,
+    }),
+  };
+}
+
+/** A workspace in this mode, what it is sent, and what its runs do. */
+async function workspaceIn(
+  core: Core,
+  mode: RawPipelineMode,
+  name: string = mode,
+) {
   const graph = await insertActiveOrganizationGraph(core.db, {
-    userExternalAuthId: `crawler-requests-${mode}`,
-    orgExternalAuthId: `crawler-requests-${mode}-org`,
+    userExternalAuthId: `crawler-requests-${name}`,
+    orgExternalAuthId: `crawler-requests-${name}-org`,
   });
   const scope = {
     orgId: graph.organization.id,
@@ -87,116 +163,183 @@ async function linkIn(core: DatabaseRuntime, mode: RawPipelineMode) {
     ...scope,
     kind: 'edge',
     label: 'www edge',
-    ...storedSecret('edge', `ajs_${mode.padEnd(43, 'x')}`),
+    ...storedSecret('edge', `ajs_${name.padEnd(43, 'x')}`),
     createdBy: graph.user.id,
     now: NOW,
   });
-  await createJourneyIngestService({
+  await sql`
+    update workspaces set test_raw_mode = ${mode}
+    where org_id = ${scope.orgId} and id = ${scope.workspaceId}
+  `.execute(core.db);
+  const clock = { now: NOW };
+  const reportFailure = (error: Error) => {
+    throw error;
+  };
+  const ingest = createJourneyIngestService({
     routing: pipelineModeCaptureRouting,
     observeAccepted: () => undefined,
     observeNotification: () => undefined,
     database: core.db,
     linkRequests: { eventsArrived: () => Promise.resolve() },
-    reportFailure: (error) => {
-      throw error;
-    },
-    now: () => NOW,
-  }).ingest(
-    { ...scope, sourceId: source.id, kind: source.kind, payloadCapture: false },
-    {
-      component: {
-        name: 'agentrail-node',
-        version: '0.1.0',
-        surfaces: ['edge', 'http', 'browser'],
-        hashKeyId: '0123456789abcdef',
-      },
-      events: [...EVENTS],
-    },
-    0,
-  );
-  await sql`
-    update journey_ingest_calls set test_stored_at = received_at
-    where org_id = ${scope.orgId} and workspace_id = ${scope.workspaceId}
-  `.execute(core.db);
-  await sql`
-    update workspaces set test_raw_mode = ${mode}
-    where org_id = ${scope.orgId} and id = ${scope.workspaceId}
-  `.execute(core.db);
-
+    reportFailure,
+    now: () => clock.now,
+  });
+  const sender = { ...scope, sourceId: source.id, payloadCapture: false };
+  const storeCalls = () =>
+    sql`
+      update journey_ingest_calls set test_stored_at = received_at
+      where org_id = ${scope.orgId} and workspace_id = ${scope.workspaceId}
+    `.execute(core.db);
   const asked: unknown[] = [];
-  // Every trace here but the proxy\x27s has an edge step stamped a crawler\x27s.
   const crawlerTraces: RawEventStore['crawlerTraces'] = (askedScope, input) => {
     asked.push({ ...askedScope, ...input });
     return Promise.resolve(
       new Set(input.traceIds.filter((traceId) => traceId !== proxied)),
     );
   };
-  const outcome = await createJourneyLinkingService({
-    database: withDatabaseHooks(core, { storage } as DatabaseHooks).db,
-    engine: createJourneyLinkingEngine(),
-    rawReader: {
-      query: () => Promise.reject(new Error('not used')),
-      streamQuery: () => {
-        throw new Error('not used');
-      },
-      openRawStore: (executor) => ({
-        ...createPostgresRawStore(executor),
-        crawlerTraces,
-      }),
-    },
-    reportFailure: (error) => {
-      throw error;
-    },
-    now: () => NOW,
-  }).link(scope);
-  expect(outcome).toMatchObject({ kind: 'linked' });
-  const members = await core.db
-    .selectFrom('linked_journey_members')
-    .select('event_id')
-    .where('org_id', '=', scope.orgId)
-    .where('workspace_id', '=', scope.workspaceId)
-    .execute();
-  const run = await core.db
-    .selectFrom('journey_linking_runs')
-    .select('telemetry')
-    .where('org_id', '=', scope.orgId)
-    .where('workspace_id', '=', scope.workspaceId)
-    .executeTakeFirstOrThrow();
   return {
     scope,
-    linked: members.map((member) => member.event_id).sort(),
     asked,
-    telemetry: run.telemetry,
+    /** Sends these events in one call, received then. */
+    async send(events: readonly IngestEvent[], at = NOW) {
+      clock.now = at;
+      await ingest.ingest(
+        { ...sender, kind: source.kind },
+        {
+          component: {
+            name: 'agentrail-node',
+            version: '0.1.0',
+            surfaces: ['edge', 'http', 'browser', 'auth', 'mcp'],
+            hashKeyId: '0123456789abcdef',
+          },
+          events: [...events],
+        },
+        0,
+      );
+      await storeCalls();
+    },
+    /** Sends these events as a server SDK does, beside its span and log records. */
+    async sendOtlp(
+      events: readonly IngestEvent[],
+      spans: TelemetrySpan[],
+      logs: TelemetryLog[] = [],
+    ) {
+      await ingest.ingestOtlp(
+        { ...sender, kind: 'node' },
+        {
+          spans,
+          logs,
+          events: events.map((event) => ({
+            hashKeyId: '0123456789abcdef',
+            event,
+          })),
+        },
+      );
+      await storeCalls();
+    },
+    link(
+      attempt?: LinkAttempt,
+      options: {
+        readonly crawlerTraces?: RawEventStore['crawlerTraces'];
+        readonly telemetrySpansPerRun?: number;
+      } = {},
+    ) {
+      return createJourneyLinkingService({
+        ...options,
+        database: withDatabaseHooks(core, { storage } as DatabaseHooks).db,
+        engine: createJourneyLinkingEngine(),
+        rawReader: rawReaderOf(options.crawlerTraces ?? crawlerTraces),
+        reportFailure,
+        now: () => NOW,
+      }).link(scope, attempt);
+    },
+    /** The journey each linked event is in, by event id. */
+    async linked() {
+      const members = await core.db
+        .selectFrom('linked_journey_members')
+        .select(['event_id', 'journey_id'])
+        .where('org_id', '=', scope.orgId)
+        .where('workspace_id', '=', scope.workspaceId)
+        .orderBy('event_id')
+        .execute();
+      return new Map(members.map((row) => [row.event_id, row.journey_id]));
+    },
+    async lastRun() {
+      const run = await core.db
+        .selectFrom('journey_linking_runs')
+        .select('telemetry')
+        .where('org_id', '=', scope.orgId)
+        .where('workspace_id', '=', scope.workspaceId)
+        .orderBy('id', 'desc')
+        .limit(1)
+        .executeTakeFirstOrThrow();
+      return run.telemetry;
+    },
+    /** The calls, and the traces of telemetry, no run has linked. */
+    async pending() {
+      const calls = await core.db
+        .selectFrom('journey_ingest_calls')
+        .select('id')
+        .where('org_id', '=', scope.orgId)
+        .where('workspace_id', '=', scope.workspaceId)
+        .where('linked_run_id', 'is', null)
+        .orderBy('id')
+        .execute();
+      const work = await core.db
+        .selectFrom('journey_telemetry_work')
+        .select('trace_id')
+        .where('org_id', '=', scope.orgId)
+        .where('workspace_id', '=', scope.workspaceId)
+        .where('linked_run_id', 'is', null)
+        .orderBy('trace_id')
+        .execute();
+      return {
+        calls: calls.map((row) => row.id),
+        traces: work.map((row) => row.trace_id),
+      };
+    },
   };
+}
+
+async function withCore(test: (core: Core) => Promise<void>) {
+  await withApiDatabaseTestFixture(async ({ runtime }) => {
+    await addRawModeColumns(runtime.db);
+    await test(runtime);
+  });
 }
 
 describe("a crawler's request, once its edge step is dropped", () => {
   // Fails if someone links the app server's half of a crawler's visit again,
-  // or drops with it a browser's step, a request with a sign-in, one whose
-  // edge step this run links (a stamp made by an older rule), or one that only
-  // a proxy opened; reads the store without its workspace or a time range; or
-  // stops counting the steps dropped this way.
+  // or drops with it a browser's step, a request with a sign-in or a tool
+  // call on any surface, one whose edge step this run links (a stamp made by
+  // an older rule), or one that only a proxy opened; reads the store without
+  // its workspace; or stops counting the steps dropped this way.
   it("drops the app server's steps of that request and no other", async () => {
-    await withApiDatabaseTestFixture(async ({ runtime }) => {
-      await addRawModeColumns(runtime.db);
-      const run = await linkIn(runtime, 'clickhouse');
-      expect(run.linked).toEqual([
+    await withCore(async (core) => {
+      const workspace = await workspaceIn(core, 'clickhouse');
+      await workspace.send(EVENTS);
+      expect(await workspace.link()).toMatchObject({ kind: 'linked' });
+      expect([...(await workspace.linked()).keys()]).toEqual([
+        'api-of-tool',
         'behind-edge',
         'behind-proxy',
         'edge',
+        'helps-sign-up',
         'its-helper',
         'page',
+        'sign-up',
         'signed-in',
+        'tool-call',
       ]);
-      expect(run.asked).toEqual([
+      expect(workspace.asked).toEqual([
         {
-          ...run.scope,
+          ...workspace.scope,
           traceIds: [proxied, crawled],
           receivedFrom: new Date(NOW.getTime() - TEN_MINUTES),
           receivedTo: new Date(NOW.getTime() + TEN_MINUTES),
         },
       ]);
-      expect(run.telemetry).toMatchObject({
+      expect(await workspace.lastRun()).toMatchObject({
         crawler_events: 0,
         crawler_server_events: 2,
       });
@@ -205,14 +348,161 @@ describe("a crawler's request, once its edge step is dropped", () => {
 
   // Fails if someone drops a crawler's steps in a mode that links them.
   it('links every step in every other mode, and asks nothing', async () => {
-    await withApiDatabaseTestFixture(async ({ runtime }) => {
-      await addRawModeColumns(runtime.db);
+    await withCore(async (core) => {
       for (const mode of ['postgres', 'dual', 'clickhouse_reads'] as const) {
-        const run = await linkIn(runtime, mode);
-        expect(run.linked).toEqual(EVENTS.map((event) => event.id).sort());
-        expect(run.asked).toEqual([]);
-        expect(run.telemetry).not.toHaveProperty('crawler_server_events');
+        const workspace = await workspaceIn(core, mode);
+        await workspace.send(EVENTS);
+        expect(await workspace.link()).toMatchObject({ kind: 'linked' });
+        expect([...(await workspace.linked()).keys()]).toEqual(
+          EVENTS.map((event) => event.id).sort(),
+        );
+        expect(workspace.asked).toEqual([]);
+        expect(await workspace.lastRun()).not.toHaveProperty(
+          'crawler_server_events',
+        );
       }
+    });
+  });
+
+  // Fails if a run that finds a trace a crawler opened drops the rest of a
+  // request an earlier run linked, since that step alone showed its caller:
+  // or keeps a crawler's for a journey of another workspace.
+  it('keeps the rest of a request an open journey holds', async () => {
+    await withCore(async (core) => {
+      const neighbour = await workspaceIn(core, 'clickhouse', 'neighbour');
+      await neighbour.send([
+        appStep('theirs', crawled, 'node', { principal: user }),
+      ]);
+      await neighbour.link();
+      const workspace = await workspaceIn(core, 'clickhouse');
+      await workspace.send([
+        appStep('signed-in', signedIn, 'node', { principal: user }),
+      ]);
+      await workspace.link();
+      expect(workspace.asked).toEqual([]);
+      await workspace.send([
+        appStep('its-helper', signedIn, 'node'),
+        appStep('visit', crawled, CRAWLER),
+      ]);
+      expect(await workspace.link()).toMatchObject({
+        kind: 'linked',
+        newEvents: 1,
+      });
+      const journeys = await workspace.linked();
+      expect([...journeys.keys()]).toEqual(['its-helper', 'signed-in']);
+      expect(journeys.get('its-helper')).toBe(journeys.get('signed-in'));
+    });
+  });
+
+  // Fails if a dropped request's telemetry is looked up, counted or read
+  // again: it would spend the run's budget, which one span is here, before
+  // the signed-in request's; or stay pending, for every later run to read;
+  // or leave a diagnostic, as the log outside any request does. Fails too if a span that came without its step is
+  // no longer asked about, or a log outside any trace is, whose empty trace
+  // every crawler's step without a span has.
+  it("reads none of a dropped request's telemetry, and leaves none pending", async () => {
+    await withCore(async (core) => {
+      const workspace = await workspaceIn(core, 'clickhouse');
+      const visit = appStep('visit', crawled, CRAWLER);
+      const kept = appStep('signed-in', signedIn, 'node', { principal: user });
+      const notHereYet = appStep('next-call', linkedAtTheEdge, CRAWLER);
+      await workspace.sendOtlp(
+        [visit, kept],
+        [visit, notHereYet, kept].map(spanOf),
+        [LOG],
+      );
+      expect(
+        await workspace.link(undefined, { telemetrySpansPerRun: 1 }),
+      ).toMatchObject({ kind: 'linked', newEvents: 1 });
+      expect(workspace.asked).toMatchObject([
+        { traceIds: [crawled, linkedAtTheEdge] },
+      ]);
+      expect(await workspace.lastRun()).toMatchObject({
+        crawler_server_events: 1,
+        diagnostics: [{ traceId: '', reason: 'unmatched_logs', records: 1 }],
+      });
+      expect(await workspace.pending()).toEqual({ calls: [], traces: [] });
+    });
+  });
+
+  // Fails if a crawler's own step at an app server with no edge before it
+  // leaves its telemetry to be read, which the run has no step for; or takes
+  // with it that of a step the run still links, which a run with no room for
+  // it leaves to the next.
+  it("drops the telemetry of a crawler's step at the app server too", async () => {
+    await withCore(async (core) => {
+      const workspace = await workspaceIn(core, 'clickhouse');
+      const step = appStep('visit', proxied, CRAWLER);
+      const visit = { ...step, span: { ...step.span!, parentSpanId: null } };
+      await workspace.sendOtlp([visit], [spanOf(visit)]);
+      expect(await workspace.link()).toMatchObject({ kind: 'linked' });
+      expect(await workspace.lastRun()).toMatchObject({
+        crawler_events: 1,
+        diagnostics: [],
+      });
+      expect(await workspace.pending()).toEqual({ calls: [], traces: [] });
+      const again = { ...visit, id: 'visits-again' };
+      const helper = appStep('helper', proxied, 'node');
+      await workspace.sendOtlp([again, helper], [spanOf(helper)]);
+      expect(
+        await workspace.link(undefined, { telemetrySpansPerRun: 0 }),
+      ).toMatchObject({ kind: 'linked', newEvents: 1 });
+      expect(await workspace.pending()).toMatchObject({ traces: [proxied] });
+    });
+  });
+
+  // Fails if a call that brought nothing but a crawler's request is refused
+  // by a run on proofs alone as one that brought only frames, and so skipped
+  // and reported as lost.
+  it("links a call of nothing but a crawler's request on proofs alone", async () => {
+    await withCore(async (core) => {
+      const workspace = await workspaceIn(core, 'clickhouse');
+      const visit = appStep('visit', crawled, CRAWLER);
+      await workspace.sendOtlp([visit], [spanOf(visit)]);
+      const [callId] = (await workspace.pending()).calls;
+      expect(
+        await workspace.link({ kind: 'proofs-only', callId: callId! }),
+      ).toMatchObject({ kind: 'linked', newEvents: 0 });
+      expect(await workspace.pending()).toEqual({ calls: [], traces: [] });
+    });
+  });
+
+  // Fails if someone looks for the edge halves near one of a run's calls and
+  // not all of them: the first call's or the last's would be missed.
+  it('looks for edge steps around every call of the run', async () => {
+    await withCore(async (core) => {
+      const workspace = await workspaceIn(core, 'clickhouse');
+      const first = new Date(NOW.getTime() - TEN_MINUTES);
+      const between = new Date(NOW.getTime() - TEN_MINUTES / 2);
+      await workspace.send([appStep('visit', crawled, CRAWLER)], first);
+      await workspace.send([appStep('helper', crawled, 'node')], between);
+      await workspace.send([appStep('behind-proxy', proxied, CRAWLER)]);
+      expect(await workspace.link()).toMatchObject({ newEvents: 1 });
+      expect(workspace.asked).toMatchObject([
+        {
+          receivedFrom: new Date(first.getTime() - TEN_MINUTES),
+          receivedTo: new Date(NOW.getTime() + TEN_MINUTES),
+        },
+      ]);
+    });
+  });
+
+  // Fails if a run takes a store that could not answer for one that found no
+  // crawler: it would link the visit, or mark its call read and lose it.
+  it('fails the run, and leaves its calls pending, when the store does', async () => {
+    await withCore(async (core) => {
+      const workspace = await workspaceIn(core, 'clickhouse');
+      await workspace.send(EVENTS);
+      const before = await workspace.pending();
+      expect(before.calls).toHaveLength(1);
+      await expect(
+        workspace.link(undefined, {
+          crawlerTraces: () => Promise.reject(new Error('store is away')),
+        }),
+      ).rejects.toThrow('store is away');
+      expect(await workspace.pending()).toEqual(before);
+      expect(await workspace.linked()).toEqual(new Map());
+      expect(await workspace.link()).toMatchObject({ kind: 'linked' });
     });
   });
 });

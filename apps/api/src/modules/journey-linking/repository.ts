@@ -489,21 +489,15 @@ export async function findOldestPendingReceivedAt(
   return row?.oldest ?? null;
 }
 
-/**
- * Open journeys (received at or after the cutoff) holding one of these join
- * keys, by their SHA-256, a page at a time: those a new event joins through
- * a proof.
- */
-export function findOpenJourneyIdsByKeyPage(
+/** Open journeys (received at or after the cutoff) beside each of these join keys they hold, by its SHA-256. */
+function openJourneysHoldingKeys(
   executor: DatabaseExecutor,
   input: WorkspaceScope & {
     readonly settledBefore: Date;
     readonly keySha256s: readonly string[];
-    readonly after: string | null;
-    readonly limit: number;
   },
 ) {
-  let query = executor
+  return executor
     .selectFrom('linked_journey_keys')
     .innerJoin('linked_journeys', (join) =>
       join
@@ -515,8 +509,6 @@ export function findOpenJourneyIdsByKeyPage(
         )
         .onRef('linked_journeys.id', '=', 'linked_journey_keys.journey_id'),
     )
-    .select('linked_journeys.id')
-    .distinct()
     .where('linked_journey_keys.org_id', '=', input.orgId)
     .where('linked_journey_keys.workspace_id', '=', input.workspaceId)
     .where(
@@ -525,6 +517,36 @@ export function findOpenJourneyIdsByKeyPage(
       sql<string>`any(${input.keySha256s}::text[])`,
     )
     .where('linked_journeys.last_received_at', '>=', input.settledBefore);
+}
+
+/** Of these join keys, by their SHA-256, those an open journey holds. */
+export function findKeysOfOpenJourneys(
+  executor: DatabaseExecutor,
+  input: Parameters<typeof openJourneysHoldingKeys>[1],
+) {
+  return readInChunks(input.keySha256s, IDS_PER_READ, (keySha256s) =>
+    openJourneysHoldingKeys(executor, { ...input, keySha256s })
+      .select('linked_journey_keys.key_sha256')
+      .distinct()
+      .execute(),
+  );
+}
+
+/**
+ * Open journeys (received at or after the cutoff) holding one of these join
+ * keys, by their SHA-256, a page at a time: those a new event joins through
+ * a proof.
+ */
+export function findOpenJourneyIdsByKeyPage(
+  executor: DatabaseExecutor,
+  input: Parameters<typeof openJourneysHoldingKeys>[1] & {
+    readonly after: string | null;
+    readonly limit: number;
+  },
+) {
+  let query = openJourneysHoldingKeys(executor, input)
+    .select('linked_journeys.id')
+    .distinct();
   if (input.after !== null)
     query = query.where('linked_journeys.id', '>', input.after);
   return query.orderBy('linked_journeys.id').limit(input.limit).execute();
