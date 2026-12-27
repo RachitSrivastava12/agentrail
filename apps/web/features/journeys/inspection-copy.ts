@@ -147,10 +147,7 @@ export const inspectionCopy = {
     })[value],
   anchorPlacement:
     'This event anchors the journey. Its placement is evaluated separately.',
-  modelEstimate: (value: number) =>
-    `${Math.round(value * 100).toLocaleString()}% model estimate`,
-  estimateHint:
-    'Agentrail’s estimate of how likely the link is. It is not a measured accuracy.',
+  guess: 'A guess from timing and fingerprint. It can be wrong.',
   provenLine: 'Proof',
   inferredLine: 'Inferred',
   conditionalLine: 'Conditional',

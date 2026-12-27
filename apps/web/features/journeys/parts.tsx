@@ -166,44 +166,6 @@ function BasisBadge({ basis }: { basis: NonNullable<JourneyActor['basis']> }) {
   );
 }
 
-// How a step is in its journey; a verified one by which proof, an inferred
-// one by how sure the model is.
-export function StepEvidence({
-  step,
-}: {
-  step: Pick<
-    JourneyStep,
-    'evidence' | 'joinedBy' | 'confidence' | 'diagnostic'
-  >;
-}) {
-  if (step.diagnostic)
-    return <Badge variant="outline">{copy.diagnostic}</Badge>;
-  const variant =
-    step.evidence === 'verified'
-      ? 'success'
-      : step.evidence === 'inferred'
-        ? 'warning'
-        : step.evidence === 'ambiguous'
-          ? 'error'
-          : 'outline';
-  const detail =
-    step.evidence === 'inferred' || step.evidence === 'ambiguous'
-      ? copy.confidence(step.confidence)
-      : step.evidence === 'anchor'
-        ? copy.anchorDetail
-        : step.joinedBy === null
-          ? null
-          : copy.joinedBy(step.joinedBy);
-  return (
-    <span className="flex flex-col gap-0.5">
-      <Badge variant={variant}>{copy.evidenceLabel(step.evidence)}</Badge>
-      {detail ? (
-        <span className="text-xs text-muted-foreground">{detail}</span>
-      ) : null}
-    </span>
-  );
-}
-
 const DRIVER_ICON: Record<
   NonNullable<JourneyStep['driver']>['kind'],
   LucideIcon
