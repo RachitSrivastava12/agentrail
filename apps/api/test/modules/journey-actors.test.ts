@@ -5,6 +5,7 @@ import {
   actorOf as actorWith,
   actorStepOf,
   rawCrawlerOf,
+  traceDeciding,
   type ActorStep,
 } from '../../src/modules/journey-linking/actors.js';
 import { checkedName } from '../../src/modules/journey-linking/identity.js';
@@ -234,6 +235,70 @@ it('keeps MCP calls, principals and returned sessions even on listed crawler UAs
   expect(
     rawCrawlerOf({ ...edge, session: { id: 'cli:run', previousId: null } }),
   ).toBe('');
+});
+
+// Fails if someone lets a crawler's request take with it a step that shows its
+// own caller or session, a browser's step, an MCP call, or a step no other
+// step of the request opened.
+it('leaves to its request only an app server\x27s step that shows no caller of its own', () => {
+  const base = pairedEvent('behind-the-edge', 0);
+  const span: NonNullable<LinkageEvent['span']> = {
+    traceId: '1'.repeat(32),
+    spanId: '2'.repeat(16),
+    parentSpanId: '3'.repeat(16),
+    kind: 'server',
+    publicEntry: false,
+    subtreeSpanIds: [],
+    links: [],
+  };
+  const inner: LinkageEvent = { ...base, span };
+  expect(traceDeciding(inner)).toBe(span.traceId);
+  // A crawler follows the links it finds, so a code it returned ties it to none.
+  expect(
+    traceDeciding({
+      ...inner,
+      markers: { served: [], seen: [mintMarker(new Uint8Array(8).fill(1))] },
+    }),
+  ).toBe(span.traceId);
+  const { actor } = base;
+  const judgedByItself: readonly Partial<LinkageEvent>[] = [
+    { principal: user },
+    { session: { id: 'returned', previousId: null } },
+    { registration: { id: 'reg-1', phase: 'created', claimedBy: null } },
+    {
+      cli: {
+        name: 'example',
+        version: null,
+        command: null,
+        run: '00000000-0000-4000-8000-000000000000',
+        sequence: 1,
+        mode: 'agent',
+        sessionFrom: 'run',
+        agent: null,
+        agentVersion: null,
+        evidence: [],
+        sdkVersion: '0.1.0',
+      },
+    },
+    { actor: { ...actor, client: 'claude-code' } },
+    {
+      actor: {
+        ...actor,
+        signature: {
+          agent: 'https://agent.example',
+          keyId: null,
+          outcome: 'verified',
+        },
+      },
+    },
+    { surface: 'browser' },
+    { surface: 'mcp', kind: 'tool.call' },
+    { surface: 'edge' },
+    { span: { ...span, parentSpanId: null } },
+    { span: null },
+  ];
+  for (const own of judgedByItself)
+    expect([own, traceDeciding({ ...inner, ...own })]).toEqual([own, null]);
 });
 
 describe('who walked a journey', () => {

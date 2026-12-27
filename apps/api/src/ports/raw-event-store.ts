@@ -322,6 +322,21 @@ export interface RawEventStore {
     scope: WorkspaceScope,
     input: TextPage & { readonly calls: readonly RawCall[] },
   ): Promise<StoredEventRow[]>;
+  /**
+   * Of these traces, the ones a crawler opened: an edge step stored in this
+   * range, both ends included, was stamped a crawler's visit as it was
+   * stored. That step is seldom in the run that reads the rest of its
+   * request, since a call holding nothing but crawler visits is never
+   * pending. A store that stamps no visits has none.
+   */
+  crawlerTraces(
+    scope: WorkspaceScope,
+    input: {
+      readonly traceIds: readonly string[];
+      readonly receivedFrom: Date;
+      readonly receivedTo: Date;
+    },
+  ): Promise<Set<string>>;
   /** These journeys' members with their events, by event id. */
   memberEvents(
     scope: WorkspaceScope,

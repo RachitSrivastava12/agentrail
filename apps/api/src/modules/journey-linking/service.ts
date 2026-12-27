@@ -17,7 +17,7 @@ import type {
   LinkingEngine,
   ReopenReach,
 } from '../../ports/linking-engine.js';
-import { rawCrawlerOf } from './actors.js';
+import { rawCrawlerOf, traceDeciding } from './actors.js';
 import { storedBehaviourOf, storedIdentityOf } from './behaviour.js';
 import {
   diffReopenedJourneys,
@@ -342,6 +342,13 @@ const FRAMES_PER_PAGE_VIEW = 10_000;
  */
 const FRAMES_PER_RUN = 1_000_000;
 
+/**
+ * How far from a run's calls it looks for the edge half of a request. The
+ * edge and the app server each send their own half within seconds, and an SDK
+ * stops retrying within a minute.
+ */
+const REQUEST_HALVES_APART_MS = 10 * 60_000;
+
 type PendingCall = Awaited<ReturnType<typeof findPendingCall>>[number];
 type Executor = Parameters<typeof hasPendingCalls>[0];
 type LinkingSettings = NonNullable<
@@ -357,7 +364,8 @@ type ReadContext = {
   readonly checkCalls: boolean;
   /**
    * `clickhouse` mode: unkeyed crawler visits are counted and not linked. A crawler-only call is never pending; a mixed call's
-   * crawler events are dropped here, after its count check counted them.
+   * crawler events are dropped here, after its count check counted them, and
+   * so are the app server's steps of a visit dropped at the edge.
    */
   readonly dropCrawlers: boolean;
 };
@@ -929,6 +937,54 @@ export function createJourneyLinkingService(deps: {
     return [...new Set([...byKey, ...beyondKeys].map((row) => row.id))];
   }
 
+  /**
+   * The events without a crawler's visits: neither the edge's step nor, once
+   * that is dropped, the app server's steps of the same request.
+   */
+  async function withoutCrawlerVisits(
+    raw: RawEventStore,
+    scope: WorkspaceScope,
+    segment: readonly PendingCall[],
+    events: readonly LinkageEvent[],
+  ) {
+    const linkable = events.filter((event) => rawCrawlerOf(event) === '');
+    const crawlerEvents = events.length - linkable.length;
+    // A request this run links by another of its steps, the edge's or one
+    // that shows its caller, keeps the rest.
+    const linkedAnyway = new Set(
+      linkable.flatMap((event) =>
+        (event.surface === 'edge' || event.surface === 'http') &&
+        event.span !== null &&
+        traceDeciding(event) === null
+          ? [event.span.traceId]
+          : [],
+      ),
+    );
+    const traceIds = new Set(
+      linkable.flatMap((event) => {
+        const traceId = traceDeciding(event);
+        return traceId === null || linkedAnyway.has(traceId) ? [] : [traceId];
+      }),
+    );
+    if (traceIds.size === 0)
+      return { newEvents: linkable, crawlerEvents, crawlerServerEvents: 0 };
+    const received = segment.map((call) => call.received_at.getTime());
+    const crawled = await raw.crawlerTraces(scope, {
+      traceIds: [...traceIds],
+      receivedFrom: new Date(Math.min(...received) - REQUEST_HALVES_APART_MS),
+      receivedTo: new Date(Math.max(...received) + REQUEST_HALVES_APART_MS),
+    });
+    const newEvents = linkable.filter((event) => {
+      const traceId = traceDeciding(event);
+      return traceId === null || !crawled.has(traceId);
+    });
+    return {
+      newEvents,
+      crawlerEvents,
+      crawlerServerEvents: linkable.length - newEvents.length,
+    };
+  }
+
   async function readPendingInputs(
     read: ReadContext,
     scope: WorkspaceScope,
@@ -951,10 +1007,11 @@ export function createJourneyLinkingService(deps: {
       ? segment.reduce((sum, call) => sum + call.pending_events, 0) -
         unique.length
       : 0;
-    const newEvents = read.dropCrawlers
-      ? unique.filter((event) => rawCrawlerOf(event) === '')
-      : unique;
-    const crawlerEvents = unique.length - newEvents.length;
+    const { newEvents, crawlerEvents, crawlerServerEvents } = read.dropCrawlers
+      ? await timed(read.phases, 'readNewEventsMs', () =>
+          withoutCrawlerVisits(raw, scope, segment, unique),
+        )
+      : { newEvents: unique, crawlerEvents: 0, crawlerServerEvents: 0 };
     if (parts !== undefined) parts.new_events = newEvents;
     return {
       callIds,
@@ -963,6 +1020,7 @@ export function createJourneyLinkingService(deps: {
       newEvents,
       duplicatesDropped,
       crawlerEvents,
+      crawlerServerEvents,
     };
   }
 
@@ -988,6 +1046,7 @@ export function createJourneyLinkingService(deps: {
       newEvents,
       duplicatesDropped,
       crawlerEvents,
+      crawlerServerEvents,
     } = await readPendingInputs(read, scope, segment);
     // A journey settles by what arrived, even if the job runs much later.
     const settledBefore = new Date(first.received_at.getTime() - windowMs);
@@ -1083,6 +1142,7 @@ export function createJourneyLinkingService(deps: {
       kind: 'fits',
       duplicatesDropped,
       crawlerEvents,
+      crawlerServerEvents,
       selected,
       callIds,
       settledBefore,
@@ -1772,7 +1832,10 @@ export function createJourneyLinkingService(deps: {
               ? { duplicates_dropped: read.duplicatesDropped }
               : {}),
             ...(read.mode === 'clickhouse'
-              ? { crawler_events: read.crawlerEvents }
+              ? {
+                  crawler_events: read.crawlerEvents,
+                  crawler_server_events: read.crawlerServerEvents,
+                }
               : {}),
             ...(comparison === undefined
               ? {}

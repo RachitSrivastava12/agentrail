@@ -13,35 +13,15 @@ import {
   RawStoreUnavailableError,
   type RawEventStore,
 } from '../../src/ports/raw-event-store.js';
-import type {
-  JourneyStorageMode,
-  PipelineStorage,
-  RawPipelineMode,
-} from '../../src/ports/raw-pipeline.js';
 import { insertActiveOrganizationGraph } from '../support/auth-tenancy-builders.js';
 import { withApiDatabaseTestFixture } from '../support/database.js';
+import {
+  addRawModeColumns,
+  rawModeStorage as storage,
+} from '../support/raw-mode-storage.js';
 
 const NOW = new Date('2026-09-22T12:00:00.000Z');
 const MODES = ['postgres', 'dual', 'clickhouse_reads', 'clickhouse'] as const;
-
-function column(alias: string | undefined, name: string) {
-  return sql.ref(alias === undefined ? name : `${alias}.${name}`);
-}
-
-/** Core stores no raw mode of its own: these columns stand in for an extension's. */
-const storage: PipelineStorage = {
-  mode: (alias) => sql<RawPipelineMode>`${column(alias, 'test_raw_mode')}`,
-  queueOnly: () => sql<boolean>`false`,
-  // Later than every call, so `dual` mode's comparison waits for none.
-  queuedAt: sql<Date | null>`now() + interval '100 years'`,
-  enteredAt: sql<Date | null>`null::timestamptz`,
-  journeyMode: sql<JourneyStorageMode>`'postgres'::text`,
-  flushedBefore: sql<Date | null>`null::timestamptz`,
-  stored: (alias) =>
-    sql<boolean>`(${column(alias, 'test_stored_at')} is not null)`,
-  deadLettered: sql<boolean>`(test_dead_lettered_at is not null)`,
-  settledWorkspaces: sql``,
-};
 
 /** A raw store that is out: a run that has a call to read fails at it. */
 const unavailable = new Proxy({} as RawEventStore, {
@@ -161,14 +141,7 @@ describe('whether a workspace has calls to link', () => {
   // each other for ever, about once a minute.
   it('says yes exactly where a run finds a call, in every raw mode', async () => {
     await withApiDatabaseTestFixture(async ({ runtime: core }) => {
-      await sql`
-        alter table workspaces add column test_raw_mode text
-      `.execute(core.db);
-      await sql`
-        alter table journey_ingest_calls
-          add column test_stored_at timestamptz,
-          add column test_dead_lettered_at timestamptz
-      `.execute(core.db);
+      await addRawModeColumns(core.db);
       const runtime = withDatabaseHooks(core, { storage } as DatabaseHooks);
       const linking = createJourneyLinkingService({
         database: runtime.db,
