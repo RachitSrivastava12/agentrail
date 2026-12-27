@@ -80,6 +80,11 @@ export const inspectionCopy = {
   summary: 'Summary',
   narrative: (name: string, parts: readonly string[]) =>
     `${name} ${list.format(parts)}.`,
+  // The steps the sentence before leaves out, where it names any.
+  narrativeInferred: (count: number, named: boolean) =>
+    `${count.toLocaleString()}${named ? ' more' : ''} ${count === 1 ? 'step is' : 'steps are'} inferred and may be someone else’s.`,
+  narrativeUnread: (count: number) =>
+    `${counted(count, 'step joins', 'steps join')} the journey through steps not read yet.`,
   narrativePart: (surface: JourneySurface, count: number) =>
     NARRATIVE[surface](count),
   replayJourney: 'Replay journey',
