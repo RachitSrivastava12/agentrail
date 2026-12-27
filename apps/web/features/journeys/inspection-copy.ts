@@ -156,7 +156,7 @@ export const inspectionCopy = {
   guess: 'A guess from timing and fingerprint. It can be wrong.',
   // Who else took the journey's steps. `again` is the journey's own name.
   alsoSeen: (named: boolean) =>
-    named ? 'Also seen on inferred steps:' : 'Seen on inferred steps:',
+    named ? 'Also seen on unproven steps:' : 'Seen on unproven steps:',
   otherAgent: (name: string, again: boolean, steps: number) =>
     `${name}${again ? ' again' : ''}, on ${counted(steps, 'step', 'steps')}`,
   moreAgents: (count: number) =>

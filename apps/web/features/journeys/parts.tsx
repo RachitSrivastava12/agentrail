@@ -160,7 +160,7 @@ export function ActorSummary({
 // More would bury the journey's own name; the rest are counted.
 const OTHERS_SHOWN = 3;
 
-// The agents seen only on steps a guess joined, on one line.
+// The agents seen only on steps not proven to the anchor, on one line.
 export function OthersSeen({
   inspection,
 }: {

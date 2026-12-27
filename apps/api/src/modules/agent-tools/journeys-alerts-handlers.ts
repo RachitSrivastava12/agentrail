@@ -71,11 +71,11 @@ function attributionLine({ attribution }: JourneyInspection): string {
     `Its actor is read from ${String(attribution.steps)} of them.`,
     ...(others > 0
       ? [
-          `Inferred steps name ${others === 1 ? '1 agent' : `${String(others)} agents`}: see attribution.otherAgents.`,
+          `Unproven steps name ${others === 1 ? '1 agent' : `${String(others)} agents`}: see attribution.otherAgents.`,
         ]
       : []),
     ...(attribution.signedIn === 'inferred'
-      ? ['Only inferred steps were signed in.']
+      ? ['Only unproven steps were signed in.']
       : []),
   ].join(' ');
 }

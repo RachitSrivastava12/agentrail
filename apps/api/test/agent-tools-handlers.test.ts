@@ -705,7 +705,7 @@ describe('journeys and alerts tool handlers', () => {
     });
 
     expect(read?.kind === 'result' ? read.summary : '').toContain(
-      'Journey j-1 (agent, 26 steps). Its actor is read from 5 of them. Inferred steps name 2 agents: see attribution.otherAgents. Only inferred steps were signed in.',
+      'Journey j-1 (agent, 26 steps). Its actor is read from 5 of them. Unproven steps name 2 agents: see attribution.otherAgents. Only unproven steps were signed in.',
     );
     expect(read?.kind === 'result' ? read.summary : '').not.toMatch(
       /Codex|Cursor/,

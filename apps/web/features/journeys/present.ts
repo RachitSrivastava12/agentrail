@@ -37,8 +37,9 @@ export function namedSteps({
 
 export type SeenAgent = { name: string; again: boolean; steps: number };
 
-// The agents named only on inferred steps, each name once whatever it is known
-// by, the most steps first. `again` where the journey itself goes by it.
+// The agents named only on steps not proven to its anchor, inferred or
+// ambiguous, each name once whatever it is known by, the most steps first.
+// `again` where the journey itself goes by it.
 export function othersSeen({
   journey,
   attribution,

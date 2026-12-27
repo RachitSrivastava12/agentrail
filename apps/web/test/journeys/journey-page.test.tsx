@@ -478,7 +478,7 @@ it.each([
   [
     'another agent',
     { attribution: { steps: 5, otherAgents: [other('Codex', 3)] } },
-    'Also seen on inferred steps: Codex, on 3 steps',
+    'Also seen on unproven steps: Codex, on 3 steps',
   ],
   [
     'its own name again, and one name known two ways',
@@ -492,7 +492,7 @@ it.each([
         ],
       },
     },
-    'Also seen on inferred steps: Claude Code again, on 4 steps; Codex, on 3 steps',
+    'Also seen on unproven steps: Claude Code again, on 4 steps; Codex, on 3 steps',
   ],
   [
     'more agents than one line holds',
@@ -536,11 +536,11 @@ it('says how many steps a person covers', async () => {
   });
   expect(heading).toContain(journeysCopy.actor('person'));
   expect(heading).toContain(FIVE_OF_TWENTY_SIX);
-  expect(heading).toContain('Also seen on inferred steps: Codex, on 3 steps');
+  expect(heading).toContain('Also seen on unproven steps: Codex, on 3 steps');
   expect(trace).toContain(FIVE_OF_TWENTY_SIX);
 });
 
-it('names who was seen on the inferred steps of a journey with no name', async () => {
+it('names who was seen on the unproven steps of a journey with no name', async () => {
   const { heading } = await headingOf({
     unnamed: 'unknown',
     attribution: {
@@ -549,7 +549,7 @@ it('names who was seen on the inferred steps of a journey with no name', async (
       signedIn: null,
     },
   });
-  expect(heading).toContain('Seen on inferred steps: Codex, on 3 steps');
+  expect(heading).toContain('Seen on unproven steps: Codex, on 3 steps');
   expect(heading).not.toContain('Also');
   expect(heading).not.toContain(FIVE_OF_TWENTY_SIX);
 });
