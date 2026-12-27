@@ -467,7 +467,7 @@ async function headingOf({ name, signedIn, attribution }: Attributed) {
 }
 
 // Fails if someone puts the journey's name over steps only a guess joined (in
-// the heading or the trace's first row), stops asking the API whose they are,
+// the heading, the trace's first row or the map's), stops asking the API whose they are,
 // calls the journey's own name another agent, or says "also" beside no name.
 it.each([
   [
@@ -508,6 +508,12 @@ it.each([
     expect(heading).toContain(FIVE_OF_TWENTY_SIX);
     expect(heading).toContain(seen);
     expect(trace).toContain(FIVE_OF_TWENTY_SIX);
+    search = 'view=map';
+    const page = await open('journey:short');
+    const map = () =>
+      page.querySelector(`section[aria-label="${mapCopy.title}"] header`);
+    await settle(() => expect(map()).not.toBeNull());
+    expect(map()?.textContent).toContain(FIVE_OF_TWENTY_SIX);
   },
 );
 
