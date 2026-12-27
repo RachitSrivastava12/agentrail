@@ -239,10 +239,10 @@ export interface JourneyLinkingService {
    * are left for the next run. When the linker refuses, the answer names
    * the next attempt, which the caller makes as a step of its own: half the
    * calls down to one, then that call by proofs alone, then skipped. A refused
-   * whole attempt with more than one call remembers the halved size for the
-   * workspace; after holding it for fifteen minutes from the last refusal,
-   * each full stored whole run doubles it back toward the normal size, and a
-   * stored `proofs-only` or `skip` run clears it.
+   * whole attempt with more than one call remembers the halved size (floored
+   * at 16) and holds it for three times that refusal's duration; once the hold
+   * ends, each full stored whole run doubles it back toward the normal size,
+   * and a stored `proofs-only` or `skip` run clears a floor-sized row.
    */
   link(scope: WorkspaceScope, attempt?: LinkAttempt): Promise<LinkOutcome>;
   /**
@@ -327,13 +327,12 @@ export async function linkBesideRead<Linked, Read>(
 const MINUTE_MS = 60_000;
 
 /**
- * How long a remembered window size is held after the last refusal before a
- * full stored whole run begins doubling it back up. A refusal costs at most
- * five minutes, so retrying a larger window after fifteen minutes spends at
- * most about a quarter of the time on probes while still recovering quickly
- * once a temporary limit passes.
+ * Multiple of a refused attempt's duration to hold the remembered window size
+ * before full runs begin doubling it back up. Holding for three times the
+ * refusal duration keeps probing larger windows to at most about a quarter of
+ * the time whether a refusal took seconds or the full five-minute timeout.
  */
-const WINDOW_LIMIT_HOLD_MS = 15 * MINUTE_MS;
+const WINDOW_LIMIT_HOLD_FACTOR = 3;
 
 /**
  * Smallest window size saved for future runs. A tiny window that is refused
@@ -1289,14 +1288,14 @@ export function createJourneyLinkingService(deps: {
     if (attempt?.kind === 'proofs-only')
       return { resolvedAttempt: attempt, savedLimit: null };
     const savedLimit = await findWindowLimit(tx, scope);
-    const resolvedAttempt: ReadAttempt = attempt ?? {
-      kind: 'whole',
-      maxCalls:
-        savedLimit === null
-          ? maxCallsPerRun
-          : Math.min(savedLimit.maxCalls, maxCallsPerRun),
+    const maxCalls = Math.min(
+      attempt?.maxCalls ?? maxCallsPerRun,
+      savedLimit?.maxCalls ?? maxCallsPerRun,
+    );
+    return {
+      resolvedAttempt: { kind: 'whole', maxCalls },
+      savedLimit,
     };
-    return { resolvedAttempt, savedLimit };
   }
 
   async function advanceWindowLimitAfterLink(
@@ -1306,14 +1305,18 @@ export function createJourneyLinkingService(deps: {
     linkedCalls: number,
   ): Promise<void> {
     if (resolvedAttempt.kind === 'proofs-only') {
-      await updateWindowLimit('clear', () => deleteWindowLimit(db, scope));
+      await updateWindowLimit('clear', () =>
+        deleteWindowLimit(db, {
+          ...scope,
+          expectedMaxCalls: WINDOW_LIMIT_FLOOR,
+        }),
+      );
       return;
     }
     if (savedLimit === null) return;
     const effectiveSaved = Math.min(savedLimit.maxCalls, maxCallsPerRun);
     if (linkedCalls < effectiveSaved) return;
-    if (now().getTime() - savedLimit.refusedAt.getTime() < WINDOW_LIMIT_HOLD_MS)
-      return;
+    if (now().getTime() < savedLimit.holdUntil.getTime()) return;
     const doubled = effectiveSaved * 2;
     if (doubled >= maxCallsPerRun)
       await updateWindowLimit('clear', () =>
@@ -1614,7 +1617,12 @@ export function createJourneyLinkingService(deps: {
     });
     const timings = elapsed(started, writing);
     if (stored.kind !== 'skipped') return stored;
-    await updateWindowLimit('clear', () => deleteWindowLimit(db, scope));
+    await updateWindowLimit('clear', () =>
+      deleteWindowLimit(db, {
+        ...scope,
+        expectedMaxCalls: WINDOW_LIMIT_FLOOR,
+      }),
+    );
     reportFailure(
       new JourneyLinkRefusedError(
         `Linking skipped a call, so its ${counted(stored.accepted, 'event', 'events')}, ${counted(stored.frameBatches, 'frame batch', 'frame batches')} and ${counted(stored.telemetryRecords, 'telemetry record', 'telemetry records')} join no journey: the linker refused it (${attempt.refusal}): ${attempt.detail}`,
@@ -1646,14 +1654,21 @@ export function createJourneyLinkingService(deps: {
         const next = nextAttempt(resolved, callIds, refusal, detail);
         if (resolved.kind === 'whole' && next.kind === 'whole') {
           const remembered = Math.max(next.maxCalls, WINDOW_LIMIT_FLOOR);
-          if (remembered < maxCallsPerRun)
+          if (remembered < maxCallsPerRun) {
+            const refusedAt = now();
+            const holdUntil = new Date(
+              refusedAt.getTime() +
+                WINDOW_LIMIT_HOLD_FACTOR *
+                  Math.max(0, refusedAt.getTime() - startedAt.getTime()),
+            );
             await updateWindowLimit('save', () =>
               saveWindowLimit(db, {
                 ...scope,
                 maxCalls: remembered,
-                refusedAt: now(),
+                holdUntil,
               }),
             );
+          }
         }
         return {
           kind: 'fall-back',

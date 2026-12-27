@@ -1,8 +1,8 @@
 import { type Kysely, sql } from 'kysely';
 
-// Per-workspace call cap remembered across journey-linking runs after a window
-// refusal, so arrivals, continuations, and sweeps start from the last working
-// size instead of repeating every refusal down from the normal cap.
+// Per-workspace whole-window call cap and hold deadline remembered after a
+// refusal, so arrivals, continuations, and sweeps start from the smaller cap
+// instead of repeating every refusal down from the normal cap.
 //
 // Additive: older deploys ignore this table and start from the normal cap.
 export async function up(db: Kysely<unknown>): Promise<void> {
@@ -11,7 +11,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       org_id uuid not null,
       workspace_id uuid not null,
       max_calls integer not null,
-      refused_at timestamptz not null default transaction_timestamp(),
+      hold_until timestamptz not null,
       primary key (org_id, workspace_id),
       constraint journey_linking_window_limits_max_calls_check
         check (max_calls >= 1),

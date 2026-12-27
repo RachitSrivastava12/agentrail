@@ -1474,9 +1474,9 @@ export interface JourneyLinkingRuns {
 }
 
 export interface JourneyLinkingWindowLimits {
+  hold_until: Timestamp;
   max_calls: number;
   org_id: string;
-  refused_at: Generated<Timestamp>;
   workspace_id: string;
 }
 

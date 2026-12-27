@@ -14,11 +14,15 @@ import {
   createJourneyLinkingService,
 } from '../../src/modules/journey-linking/service.js';
 import type { LinkingEngine } from '../../src/ports/linking-engine.js';
-import { insertActiveOrganizationGraph } from '../support/auth-tenancy-builders.js';
+import {
+  insertActiveOrganizationGraph,
+  workspaceBuilder,
+} from '../support/auth-tenancy-builders.js';
 import { withApiDatabaseTestFixture } from '../support/database.js';
 import { baseEvent } from '../support/journey-paired-fixture.js';
 
 const NOW = new Date('2026-09-22T12:00:00.000Z');
+const SECOND = 1_000;
 const MINUTE = 60_000;
 const COMPONENT = {
   name: '@agentrail/edge',
@@ -59,31 +63,45 @@ const EVENT_TEMPLATE: IngestEvent = {
   redactions: [],
 };
 
+interface WorkspaceOptions {
+  readonly engine?: LinkingEngine;
+  readonly maxCallsPerRun?: number;
+  readonly eventsPerRun?: number;
+  readonly reportFailure?: (error: Error) => void;
+  readonly inOrg?: { readonly orgId: string; readonly userId: string };
+}
+
 /** A workspace with one edge source, its collector, and its linking service. */
 async function workspace(
   runtime: DatabaseRuntime,
   name: string,
   clock: { now: Date },
-  options?: {
-    readonly engine?: LinkingEngine;
-    readonly maxCallsPerRun?: number;
-    readonly reportFailure?: (error: Error) => void;
-  },
+  options?: WorkspaceOptions,
 ) {
-  const graph = await insertActiveOrganizationGraph(runtime.db, {
-    userExternalAuthId: `external-window-limit-${name}`,
-    orgExternalAuthId: `external-window-limit-${name}-org`,
-  });
-  const scope = {
-    orgId: graph.organization.id,
-    workspaceId: graph.workspace.id,
-  };
+  let scope: { orgId: string; workspaceId: string };
+  let userId: string;
+  if (options?.inOrg === undefined) {
+    const graph = await insertActiveOrganizationGraph(runtime.db, {
+      userExternalAuthId: `external-window-limit-${name}`,
+      orgExternalAuthId: `external-window-limit-${name}-org`,
+    });
+    scope = { orgId: graph.organization.id, workspaceId: graph.workspace.id };
+    userId = graph.user.id;
+  } else {
+    const ws = await workspaceBuilder({
+      orgId: options.inOrg.orgId,
+      createdBy: options.inOrg.userId,
+      name,
+    }).insert(runtime.db);
+    scope = { orgId: options.inOrg.orgId, workspaceId: ws.id };
+    userId = options.inOrg.userId;
+  }
   const row = await insertSource(runtime.db, {
     ...scope,
     kind: 'edge',
     label: 'www edge',
     ...storedSecret('edge', `ajs_${name.padEnd(43, 'x')}`),
-    createdBy: graph.user.id,
+    createdBy: userId,
     now: clock.now,
   });
   const source = {
@@ -111,16 +129,27 @@ async function workspace(
     ...(options?.maxCallsPerRun === undefined
       ? {}
       : { maxCallsPerRun: options.maxCallsPerRun }),
+    ...(options?.eventsPerRun === undefined
+      ? {}
+      : { eventsPerRun: options.eventsPerRun }),
     now: () => clock.now,
   });
-  const sendCalls = async (prefix: string, count: number, startAt: number) => {
+  const sendCalls = async (
+    prefix: string,
+    count: number,
+    startAt: number,
+    sharedSession?: string,
+  ) => {
     for (let i = 0; i < count; i += 1) {
       const event: IngestEvent = {
         ...EVENT_TEMPLATE,
         id: `${prefix}-${String(i)}`,
         start: startAt + i * 100,
         end: startAt + i * 100 + 12.5,
-        session: { id: `${prefix}-s-${String(i)}`, previousId: null },
+        session: {
+          id: sharedSession ?? `${prefix}-s-${String(i)}`,
+          previousId: null,
+        },
       };
       await ingest.ingest(
         source,
@@ -132,7 +161,30 @@ async function workspace(
       );
     }
   };
-  return { scope, sendCalls, linking };
+  return { scope, userId, sendCalls, linking };
+}
+
+async function seedLimit(
+  runtime: DatabaseRuntime,
+  scope: { readonly orgId: string; readonly workspaceId: string },
+  maxCalls: number,
+  holdUntil: Date,
+) {
+  await runtime.db
+    .insertInto('journey_linking_window_limits')
+    .values({
+      org_id: scope.orgId,
+      workspace_id: scope.workspaceId,
+      max_calls: maxCalls,
+      hold_until: holdUntil,
+    })
+    .onConflict((conflict) =>
+      conflict.columns(['org_id', 'workspace_id']).doUpdateSet({
+        max_calls: maxCalls,
+        hold_until: holdUntil,
+      }),
+    )
+    .execute();
 }
 
 async function windowLimitOf(
@@ -141,7 +193,7 @@ async function windowLimitOf(
 ) {
   const row = await runtime.db
     .selectFrom('journey_linking_window_limits')
-    .select(['max_calls', 'refused_at'])
+    .select(['max_calls', 'hold_until'])
     .where('org_id', '=', scope.orgId)
     .where('workspace_id', '=', scope.workspaceId)
     .executeTakeFirst();
@@ -149,10 +201,11 @@ async function windowLimitOf(
 }
 
 describe('remembering a workspace’s linking window size after a refusal', () => {
-  // Fails if someone forgets to save the halved call cap on a refused whole
-  // attempt, ignores the saved cap on a fresh run with no explicit attempt,
-  // or lets a saved cap exceed the normal size (`maxCallsPerRun`).
-  it('starts a fresh run small after a refusal and caps any saved value at the normal size', async () => {
+  // Fails if someone ignores the saved cap on a fresh run or on an explicit
+  // whole attempt from another chain taking turns (repeating 128 after 64 was
+  // saved), ignores an explicit smaller in-flight continuation when no row
+  // exists, or lets a saved cap exceed `maxCallsPerRun`.
+  it('starts from the smaller of attempt and saved size across interleaved chains, in-flight continuations, and capped rows', async () => {
     await withApiDatabaseTestFixture(async ({ runtime }) => {
       const clock = { now: NOW };
       const base = createJourneyLinkingEngine();
@@ -161,7 +214,7 @@ describe('remembering a workspace’s linking window size after a refusal', () =
         ...base,
         link: (input) => {
           seenEventCounts.push(input.events.length);
-          if (input.events.length > 16)
+          if (input.events.length > 64)
             return Promise.resolve({
               kind: 'refused',
               refusal: 'too-large',
@@ -172,62 +225,68 @@ describe('remembering a workspace’s linking window size after a refusal', () =
       };
       const { scope, sendCalls, linking } = await workspace(
         runtime,
-        'small',
+        'turns',
         clock,
-        { engine, maxCallsPerRun: 32 },
+        { engine, maxCallsPerRun: 256 },
       );
-      await sendCalls('small', 32, NOW.getTime() - 5 * MINUTE);
+      await sendCalls('turns', 256, NOW.getTime() - 5 * MINUTE);
 
-      const refused = await linking.link(scope);
-      expect(refused).toMatchObject({
+      // Chain A refused at 256 -> saves 128, hands 128 to Chain A.
+      const chainA1 = await linking.link(scope);
+      expect(chainA1).toMatchObject({
         kind: 'fall-back',
-        maxCalls: 32,
-        next: { kind: 'whole', maxCalls: 16 },
+        maxCalls: 256,
+        next: { kind: 'whole', maxCalls: 128 },
       });
-      expect(await windowLimitOf(runtime, scope)).toEqual({
-        max_calls: 16,
-        refused_at: NOW,
+      // Chain B (fresh run) starts at 128 -> refused -> saves 64.
+      const chainB1 = await linking.link(scope);
+      expect(chainB1).toMatchObject({
+        kind: 'fall-back',
+        maxCalls: 128,
+        next: { kind: 'whole', maxCalls: 64 },
       });
-
-      // Fresh run (no explicit attempt) starts from the saved size, not 32.
-      const fresh = await linking.link(scope);
-      expect(fresh).toMatchObject({
+      // Chain A resumes with its stale { kind: 'whole', maxCalls: 128 }:
+      // must start from min(128, 64) = 64 instead of repeating 128.
+      if (chainA1.kind !== 'fall-back') throw new Error('expected fall-back');
+      const chainA2 = await linking.link(scope, chainA1.next);
+      expect(chainA2).toMatchObject({
         kind: 'linked',
-        maxCalls: 16,
-        newEvents: 16,
+        maxCalls: 64,
+        newEvents: 64,
         hasMoreCalls: true,
       });
-      expect(seenEventCounts).toEqual([32, 16]);
+      expect(seenEventCounts).toEqual([256, 128, 64]);
 
-      // A saved value above maxCallsPerRun is capped at maxCallsPerRun.
+      // An in-flight continuation carrying an explicit smaller whole cap still
+      // works when no remembered row exists, and a saved value above
+      // maxCallsPerRun is capped at maxCallsPerRun.
       const capped = await workspace(runtime, 'capped', clock, {
         maxCallsPerRun: 20,
       });
-      await runtime.db
-        .insertInto('journey_linking_window_limits')
-        .values({
-          org_id: capped.scope.orgId,
-          workspace_id: capped.scope.workspaceId,
-          max_calls: 40,
-          refused_at: new Date(NOW.getTime() - 20 * MINUTE),
-        })
-        .execute();
-      await capped.sendCalls('capped', 22, NOW.getTime() - 5 * MINUTE);
+      await capped.sendCalls('capped', 24, NOW.getTime() - 5 * MINUTE);
+      expect(
+        await capped.linking.link(capped.scope, { kind: 'whole', maxCalls: 4 }),
+      ).toMatchObject({ kind: 'linked', maxCalls: 4, newEvents: 4 });
+      expect(await windowLimitOf(runtime, capped.scope)).toBeNull();
 
-      const cappedRun = await capped.linking.link(capped.scope);
-      expect(cappedRun).toMatchObject({
+      await seedLimit(
+        runtime,
+        capped.scope,
+        40,
+        new Date(NOW.getTime() - MINUTE),
+      );
+      expect(await capped.linking.link(capped.scope)).toMatchObject({
         kind: 'linked',
         maxCalls: 20,
         newEvents: 20,
-        hasMoreCalls: true,
+        hasMoreCalls: false,
       });
       expect(await windowLimitOf(runtime, capped.scope)).toBeNull();
     });
   });
 
-  // Fails if someone saves a remembered cap below the floor of 16 (clamping
-  // a refused two-call window to 1 instead of 16), changes `next` away from 1,
-  // or saves a row when `maxCallsPerRun` is already at or below 16.
+  // Fails if someone saves a remembered cap below 16 on a refused two-call
+  // window, alters `next` away from 1, or saves when `maxCallsPerRun <= 16`.
   it('clamps remembered sizes at 16 when a two-call window is refused while still handing on 1', async () => {
     await withApiDatabaseTestFixture(async ({ runtime }) => {
       const clock = { now: NOW };
@@ -252,7 +311,6 @@ describe('remembering a workspace’s linking window size after a refusal', () =
       );
       await sendCalls('floor', 18, NOW.getTime() - 5 * MINUTE);
 
-      // Refused two-call window hands on 1, but remembers 16 for fresh runs.
       expect(
         await linking.link(scope, { kind: 'whole', maxCalls: 2 }),
       ).toMatchObject({
@@ -260,10 +318,7 @@ describe('remembering a workspace’s linking window size after a refusal', () =
         maxCalls: 2,
         next: { kind: 'whole', maxCalls: 1 },
       });
-      expect(await windowLimitOf(runtime, scope)).toEqual({
-        max_calls: 16,
-        refused_at: NOW,
-      });
+      expect((await windowLimitOf(runtime, scope))?.max_calls).toBe(16);
 
       refuse = false;
       expect(await linking.link(scope)).toMatchObject({
@@ -273,7 +328,6 @@ describe('remembering a workspace’s linking window size after a refusal', () =
         hasMoreCalls: true,
       });
 
-      // When maxCallsPerRun is at or below the floor (16), nothing is saved.
       refuse = true;
       const smallCap = await workspace(runtime, 'smallcap', clock, {
         engine,
@@ -289,41 +343,53 @@ describe('remembering a workspace’s linking window size after a refusal', () =
     });
   });
 
-  // Fails if someone doubles inside the 15-minute hold after the last refusal,
-  // fails to double after 15 minutes, resets `refused_at` on raise so the next
-  // full run waits another 15 minutes, fails to reset the 15 minutes on a new
-  // refusal, doubles on a partial run, or leaves the row behind at normal size.
-  it('holds the saved size for 15 minutes after refusal, then doubles on consecutive full runs and leaves partial runs alone', async () => {
+  // Fails if someone does not hold for 3x the refusal duration, lets a shorter
+  // refusal overwrite a longer hold_until (omitting GREATEST), touches
+  // hold_until when raising so the next full run waits again, fails to double
+  // after hold_until, doubles on a partial run, or leaves the row at normal.
+  it('holds for 3x refusal duration, keeps the longer hold on a shorter refusal, then doubles on consecutive full runs and leaves partial runs alone', async () => {
     await withApiDatabaseTestFixture(async ({ runtime }) => {
       const clock = { now: NOW };
       const base = createJourneyLinkingEngine();
       let maxAllowed = 16;
+      let refuseDurationMs = 5 * MINUTE;
       const engine: LinkingEngine = {
         ...base,
         link: (input) => {
-          if (input.events.length > maxAllowed)
+          if (input.events.length > maxAllowed) {
+            clock.now = new Date(clock.now.getTime() + refuseDurationMs);
             return Promise.resolve({
               kind: 'refused',
               refusal: 'too-large',
               detail: 'window exceeded test limit',
             });
+          }
           return base.link(input);
         },
       };
       const { scope, sendCalls, linking } = await workspace(
         runtime,
-        'grow',
+        'hold',
         clock,
         { engine, maxCallsPerRun: 64 },
       );
-      await sendCalls('grow', 66, NOW.getTime() - 5 * MINUTE);
+      await sendCalls('hold', 66, NOW.getTime() - 5 * MINUTE);
 
-      // Refusals walk down 64 -> 32 -> 16 at NOW.
+      // Long refusal (5m) at 64 -> saves 32, hold_until = (NOW + 5m) + 15m = NOW + 20m.
       expect(await linking.link(scope)).toMatchObject({
         kind: 'fall-back',
         maxCalls: 64,
         next: { kind: 'whole', maxCalls: 32 },
       });
+      const longHoldUntil = new Date(NOW.getTime() + 20 * MINUTE);
+      expect(await windowLimitOf(runtime, scope)).toEqual({
+        max_calls: 32,
+        hold_until: longHoldUntil,
+      });
+
+      // Short refusal (10s) at 32 -> saves 16, but GREATEST keeps NOW + 20m
+      // instead of shortening hold_until to (NOW + 5m10s) + 30s.
+      refuseDurationMs = 10 * SECOND;
       expect(await linking.link(scope)).toMatchObject({
         kind: 'fall-back',
         maxCalls: 32,
@@ -331,12 +397,13 @@ describe('remembering a workspace’s linking window size after a refusal', () =
       });
       expect(await windowLimitOf(runtime, scope)).toEqual({
         max_calls: 16,
-        refused_at: NOW,
+        hold_until: longHoldUntil,
       });
 
-      // Full run inside the 15-minute hold (14m later) leaves size at 16.
+      // Full run past the short refusal's 30s hold but before longHoldUntil:
+      // must NOT raise 16 -> 32.
       maxAllowed = 64;
-      clock.now = new Date(NOW.getTime() + 14 * MINUTE);
+      clock.now = new Date(NOW.getTime() + 10 * MINUTE);
       expect(await linking.link(scope)).toMatchObject({
         kind: 'linked',
         maxCalls: 16,
@@ -345,11 +412,11 @@ describe('remembering a workspace’s linking window size after a refusal', () =
       });
       expect(await windowLimitOf(runtime, scope)).toEqual({
         max_calls: 16,
-        refused_at: NOW,
+        hold_until: longHoldUntil,
       });
 
-      // Full run at 15 minutes doubles 16 -> 32 and does not touch refused_at.
-      clock.now = new Date(NOW.getTime() + 15 * MINUTE);
+      // Full run at longHoldUntil doubles 16 -> 32 without touching hold_until.
+      clock.now = longHoldUntil;
       expect(await linking.link(scope)).toMatchObject({
         kind: 'linked',
         maxCalls: 16,
@@ -358,10 +425,10 @@ describe('remembering a workspace’s linking window size after a refusal', () =
       });
       expect(await windowLimitOf(runtime, scope)).toEqual({
         max_calls: 32,
-        refused_at: NOW,
+        hold_until: longHoldUntil,
       });
 
-      // Next full run immediately (same timestamp) doubles 32 -> 64 and removes row.
+      // Next full run immediately doubles 32 -> 64 and removes the row.
       expect(await linking.link(scope)).toMatchObject({
         kind: 'linked',
         maxCalls: 32,
@@ -370,7 +437,7 @@ describe('remembering a workspace’s linking window size after a refusal', () =
       });
       expect(await windowLimitOf(runtime, scope)).toBeNull();
 
-      // Next fresh run starts at normal size 64 and links the remaining 2 calls.
+      // Remaining 2 calls run at normal size 64.
       expect(await linking.link(scope)).toMatchObject({
         kind: 'linked',
         maxCalls: 64,
@@ -378,58 +445,11 @@ describe('remembering a workspace’s linking window size after a refusal', () =
         hasMoreCalls: false,
       });
 
-      // A new refusal starts a fresh 15-minute hold from the new refusal time.
-      const reRefused = await workspace(runtime, 'reref', clock, {
-        engine,
-        maxCallsPerRun: 64,
-      });
-      await reRefused.sendCalls('reref', 32, clock.now.getTime() - 2 * MINUTE);
-      await runtime.db
-        .insertInto('journey_linking_window_limits')
-        .values({
-          org_id: reRefused.scope.orgId,
-          workspace_id: reRefused.scope.workspaceId,
-          max_calls: 32,
-          refused_at: NOW,
-        })
-        .execute();
-      maxAllowed = 16;
-      const secondRefusalAt = new Date(NOW.getTime() + 20 * MINUTE);
-      clock.now = secondRefusalAt;
-      expect(await reRefused.linking.link(reRefused.scope)).toMatchObject({
-        kind: 'fall-back',
-        maxCalls: 32,
-        next: { kind: 'whole', maxCalls: 16 },
-      });
-      expect(await windowLimitOf(runtime, reRefused.scope)).toEqual({
-        max_calls: 16,
-        refused_at: secondRefusalAt,
-      });
-      maxAllowed = 64;
-      clock.now = new Date(secondRefusalAt.getTime() + 10 * MINUTE);
-      expect(await reRefused.linking.link(reRefused.scope)).toMatchObject({
-        kind: 'linked',
-        maxCalls: 16,
-        newEvents: 16,
-      });
-      expect(await windowLimitOf(runtime, reRefused.scope)).toEqual({
-        max_calls: 16,
-        refused_at: secondRefusalAt,
-      });
-
-      // A partial run after 15 minutes leaves the saved size alone.
+      // Partial run past hold_until leaves the saved size alone.
       const partial = await workspace(runtime, 'partial', clock, {
         maxCallsPerRun: 64,
       });
-      await runtime.db
-        .insertInto('journey_linking_window_limits')
-        .values({
-          org_id: partial.scope.orgId,
-          workspace_id: partial.scope.workspaceId,
-          max_calls: 32,
-          refused_at: NOW,
-        })
-        .execute();
+      await seedLimit(runtime, partial.scope, 32, NOW);
       await partial.sendCalls('partial', 4, clock.now.getTime() - 2 * MINUTE);
       expect(await partial.linking.link(partial.scope)).toMatchObject({
         kind: 'linked',
@@ -439,15 +459,16 @@ describe('remembering a workspace’s linking window size after a refusal', () =
       });
       expect(await windowLimitOf(runtime, partial.scope)).toEqual({
         max_calls: 32,
-        refused_at: NOW,
+        hold_until: NOW,
       });
     });
   });
 
-  // Fails if someone leaves a workspace's remembered cap small after a
-  // `proofs-only` or `skip` run resolves a single bad call.
+  // Fails if someone leaves a floor-sized (16) row behind after a `proofs-only`
+  // or `skip` run resolves a single bad call, or deletes a saved size above 16
+  // when a read-budget `fittingStretch` ends in `proofs-only`.
   it.each(['proofs-only', 'skip'] as const)(
-    'clears the remembered size when a single bad call ends as %s',
+    'clears a floor-sized row when a single bad call ends as %s',
     async (ending) => {
       await withApiDatabaseTestFixture(async ({ runtime }) => {
         const clock = { now: NOW };
@@ -483,7 +504,6 @@ describe('remembering a workspace’s linking window size after a refusal', () =
         );
         await sendCalls(`bad-${ending}`, 33, NOW.getTime() - 5 * MINUTE);
 
-        // Halve 32 -> 16 -> 8 -> 4 -> 2 -> 1 -> proofs-only/skip for call 0.
         let attempt = undefined;
         let singleCallAttempt = undefined;
         for (let step = 0; step < 6; step += 1) {
@@ -508,7 +528,6 @@ describe('remembering a workspace’s linking window size after a refusal', () =
         if (ending === 'skip')
           expect(reported).toEqual([expect.any(JourneyLinkRefusedError)]);
 
-        // Remaining 32 healthy calls link in one normal-sized run.
         expect(await linking.link(scope)).toMatchObject({
           kind: 'linked',
           maxCalls: 32,
@@ -519,47 +538,103 @@ describe('remembering a workspace’s linking window size after a refusal', () =
     },
   );
 
-  // Fails if someone omits `org_id` or `workspace_id` when reading, saving,
-  // or clearing the remembered window size, letting one workspace's refusal
-  // shrink another.
-  it('isolates remembered window sizes across workspaces', async () => {
+  // Fails if `proofs-only` deletes a saved window size above the floor (16)
+  // that the read-budget fallback had nothing to do with.
+  it('preserves a saved size above 16 when a call ends proofs-only by read budget', async () => {
     await withApiDatabaseTestFixture(async ({ runtime }) => {
       const clock = { now: NOW };
-      const base = createJourneyLinkingEngine();
-      const refuseAll: LinkingEngine = {
-        ...base,
-        link: () =>
-          Promise.resolve({
-            kind: 'refused',
-            refusal: 'too-large',
-            detail: 'refused for workspace one',
-          }),
-      };
-      const one = await workspace(runtime, 'iso-one', clock, {
-        engine: refuseAll,
-        maxCallsPerRun: 32,
+      const { scope, sendCalls, linking } = await workspace(
+        runtime,
+        'budget-po',
+        clock,
+        { maxCallsPerRun: 64, eventsPerRun: 2 },
+      );
+      // Link a 2-event journey first, then seed a saved cap of 32 (> 16).
+      await sendCalls('bpo-a', 2, NOW.getTime() - 5 * MINUTE, 'shared-bpo');
+      expect(await linking.link(scope)).toMatchObject({
+        kind: 'linked',
+        journeys: 1,
       });
-      const two = await workspace(runtime, 'iso-two', clock, {
-        maxCallsPerRun: 32,
-      });
-      await one.sendCalls('iso-one', 32, NOW.getTime() - 5 * MINUTE);
-      await two.sendCalls('iso-two', 32, NOW.getTime() - 5 * MINUTE);
+      const holdUntil = new Date(NOW.getTime() + 10 * MINUTE);
+      await seedLimit(runtime, scope, 32, holdUntil);
 
-      expect(await one.linking.link(one.scope)).toMatchObject({
+      // Next call reopens the 2-event journey -> 1 + 2 > eventsPerRun (2), so
+      // fittingStretch halves to 1 call without a worker refusal and returns
+      // proofs-only, which then stores standalone.
+      await sendCalls('bpo-b', 1, NOW.getTime() - 4 * MINUTE, 'shared-bpo');
+      const fallback = await linking.link(scope);
+      expect(fallback).toMatchObject({
         kind: 'fall-back',
-        next: { kind: 'whole', maxCalls: 16 },
+        refusal: 'too-large',
+        next: { kind: 'proofs-only' },
       });
-      expect((await windowLimitOf(runtime, one.scope))?.max_calls).toBe(16);
-      expect(await windowLimitOf(runtime, two.scope)).toBeNull();
+      if (fallback.kind !== 'fall-back') throw new Error('expected fall-back');
+      expect(await linking.link(scope, fallback.next)).toMatchObject({
+        kind: 'linked',
+        newEvents: 1,
+      });
+      expect(await windowLimitOf(runtime, scope)).toEqual({
+        max_calls: 32,
+        hold_until: holdUntil,
+      });
+    });
+  });
 
+  // Fails if someone omits `workspace_id` when reading, raising, or deleting
+  // a remembered window size within the same organization.
+  it('isolates remembered window sizes across workspaces in the same organization', async () => {
+    await withApiDatabaseTestFixture(async ({ runtime }) => {
+      const clock = { now: NOW };
+      const expired = new Date(NOW.getTime() - MINUTE);
+      const one = await workspace(runtime, 'sameorg-1', clock, {
+        maxCallsPerRun: 64,
+      });
+      const two = await workspace(runtime, 'sameorg-2', clock, {
+        maxCallsPerRun: 64,
+        inOrg: { orgId: one.scope.orgId, userId: one.userId },
+      });
+      await one.sendCalls('s1', 48, NOW.getTime() - 5 * MINUTE);
+      await two.sendCalls('s2', 32, NOW.getTime() - 5 * MINUTE);
+
+      // 1. Read isolation: both rows seeded with different sizes (16 vs 32) in
+      // the same org, hold still active so neither changes on link.
+      const future = new Date(NOW.getTime() + 10 * MINUTE);
+      await seedLimit(runtime, two.scope, 32, future);
+      await seedLimit(runtime, one.scope, 16, future);
+      expect(await one.linking.link(one.scope)).toMatchObject({
+        kind: 'linked',
+        maxCalls: 16,
+        newEvents: 16,
+      });
       expect(await two.linking.link(two.scope)).toMatchObject({
         kind: 'linked',
         maxCalls: 32,
         newEvents: 32,
-        hasMoreCalls: false,
       });
-      expect((await windowLimitOf(runtime, one.scope))?.max_calls).toBe(16);
-      expect(await windowLimitOf(runtime, two.scope)).toBeNull();
+
+      // 2. Raise isolation: both rows at 16 past hold_until; raising one must
+      // leave two at 16.
+      await seedLimit(runtime, one.scope, 16, expired);
+      await seedLimit(runtime, two.scope, 16, expired);
+      expect(await one.linking.link(one.scope)).toMatchObject({
+        kind: 'linked',
+        maxCalls: 16,
+        newEvents: 16,
+      });
+      expect((await windowLimitOf(runtime, one.scope))?.max_calls).toBe(32);
+      expect((await windowLimitOf(runtime, two.scope))?.max_calls).toBe(16);
+
+      // 3. Delete isolation: both rows at 32 past hold_until; one reaches 64
+      // and deletes its row, while two must keep its row at 32.
+      await seedLimit(runtime, two.scope, 32, expired);
+      await one.sendCalls('s1-more', 16, NOW.getTime() - 4 * MINUTE);
+      expect(await one.linking.link(one.scope)).toMatchObject({
+        kind: 'linked',
+        maxCalls: 32,
+        newEvents: 32,
+      });
+      expect(await windowLimitOf(runtime, one.scope)).toBeNull();
+      expect((await windowLimitOf(runtime, two.scope))?.max_calls).toBe(32);
     });
   });
 
@@ -568,55 +643,35 @@ describe('remembering a workspace’s linking window size after a refusal', () =
   // `WHERE max_calls = expectedMaxCalls` when raising a remembered cap.
   it('does not double twice when a step retries after committing or when max_calls already changed', async () => {
     await withApiDatabaseTestFixture(async ({ runtime }) => {
-      const clock = { now: new Date(NOW.getTime() + 15 * MINUTE) };
+      const clock = { now: NOW };
+      const expired = new Date(NOW.getTime() - MINUTE);
       const { scope, sendCalls, linking } = await workspace(
         runtime,
         'retry',
         clock,
         { maxCallsPerRun: 64 },
       );
-      await runtime.db
-        .insertInto('journey_linking_window_limits')
-        .values({
-          org_id: scope.orgId,
-          workspace_id: scope.workspaceId,
-          max_calls: 16,
-          refused_at: NOW,
-        })
-        .execute();
-      await sendCalls('retry', 34, clock.now.getTime() - 5 * MINUTE);
+      await seedLimit(runtime, scope, 16, expired);
+      await sendCalls('retry', 34, NOW.getTime() - 5 * MINUTE);
 
-      // Past the 15-minute hold: explicit { kind: 'whole', maxCalls: 16 } doubles 16 -> 32.
       expect(
         await linking.link(scope, { kind: 'whole', maxCalls: 16 }),
-      ).toMatchObject({
-        kind: 'linked',
-        maxCalls: 16,
-        newEvents: 16,
-        hasMoreCalls: true,
-      });
+      ).toMatchObject({ kind: 'linked', maxCalls: 16, newEvents: 16 });
       expect(await windowLimitOf(runtime, scope)).toEqual({
         max_calls: 32,
-        refused_at: NOW,
+        hold_until: expired,
       });
 
-      // Retrying the same step with { kind: 'whole', maxCalls: 16 } still past
-      // the hold links 16 calls (< saved 32) and must NOT double 32 -> 64.
+      // Retrying the same step links 16 (< saved 32) and must NOT double to 64.
       expect(
         await linking.link(scope, { kind: 'whole', maxCalls: 16 }),
-      ).toMatchObject({
-        kind: 'linked',
-        maxCalls: 16,
-        newEvents: 16,
-        hasMoreCalls: true,
-      });
+      ).toMatchObject({ kind: 'linked', maxCalls: 16, newEvents: 16 });
       expect(await windowLimitOf(runtime, scope)).toEqual({
         max_calls: 32,
-        refused_at: NOW,
+        hold_until: expired,
       });
 
-      // Verify CAS: if max_calls changed in DB between read and post-commit
-      // raise (e.g. lowered to 16), the finishing run must not clobber it.
+      // Concurrent change between read and post-commit raise: CAS keeps 16.
       const base = createJourneyLinkingEngine();
       const casScope: { current?: { orgId: string; workspaceId: string } } = {};
       const casEngine: LinkingEngine = {
@@ -637,16 +692,8 @@ describe('remembering a workspace’s linking window size after a refusal', () =
         maxCallsPerRun: 128,
       });
       casScope.current = cas.scope;
-      await runtime.db
-        .insertInto('journey_linking_window_limits')
-        .values({
-          org_id: cas.scope.orgId,
-          workspace_id: cas.scope.workspaceId,
-          max_calls: 32,
-          refused_at: NOW,
-        })
-        .execute();
-      await cas.sendCalls('cas', 32, clock.now.getTime() - 2 * MINUTE);
+      await seedLimit(runtime, cas.scope, 32, expired);
+      await cas.sendCalls('cas', 32, NOW.getTime() - 2 * MINUTE);
 
       expect(await cas.linking.link(cas.scope)).toMatchObject({
         kind: 'linked',
@@ -654,54 +701,6 @@ describe('remembering a workspace’s linking window size after a refusal', () =
         newEvents: 32,
       });
       expect((await windowLimitOf(runtime, cas.scope))?.max_calls).toBe(16);
-    });
-  });
-
-  // Fails if someone ignores an explicit whole attempt from an in-flight
-  // continuation or breaks when no remembered row exists yet.
-  it('honors an in-flight continuation attempt with or without a saved row', async () => {
-    await withApiDatabaseTestFixture(async ({ runtime }) => {
-      const clock = { now: NOW };
-      const base = createJourneyLinkingEngine();
-      let refuse = false;
-      const engine: LinkingEngine = {
-        ...base,
-        link: (input) =>
-          refuse
-            ? Promise.resolve({
-                kind: 'refused',
-                refusal: 'too-large',
-                detail: 'continuation refused',
-              })
-            : base.link(input),
-      };
-      const { scope, sendCalls, linking } = await workspace(
-        runtime,
-        'cont',
-        clock,
-        { engine, maxCallsPerRun: 64 },
-      );
-      await sendCalls('cont', 38, NOW.getTime() - 5 * MINUTE);
-
-      expect(
-        await linking.link(scope, { kind: 'whole', maxCalls: 4 }),
-      ).toMatchObject({
-        kind: 'linked',
-        maxCalls: 4,
-        newEvents: 4,
-        hasMoreCalls: true,
-      });
-      expect(await windowLimitOf(runtime, scope)).toBeNull();
-
-      refuse = true;
-      expect(
-        await linking.link(scope, { kind: 'whole', maxCalls: 34 }),
-      ).toMatchObject({
-        kind: 'fall-back',
-        maxCalls: 34,
-        next: { kind: 'whole', maxCalls: 17 },
-      });
-      expect((await windowLimitOf(runtime, scope))?.max_calls).toBe(17);
     });
   });
 
@@ -738,16 +737,7 @@ describe('remembering a workspace’s linking window size after a refusal', () =
         },
       );
       await sendCalls('err', 18, NOW.getTime() - 5 * MINUTE);
-
-      await runtime.db
-        .insertInto('journey_linking_window_limits')
-        .values({
-          org_id: scope.orgId,
-          workspace_id: scope.workspaceId,
-          max_calls: 16,
-          refused_at: new Date(NOW.getTime() - 20 * MINUTE),
-        })
-        .execute();
+      await seedLimit(runtime, scope, 16, new Date(NOW.getTime() - MINUTE));
 
       await sql`
         create or replace function fail_window_limit_write() returns trigger as $$
@@ -760,9 +750,7 @@ describe('remembering a workspace’s linking window size after a refusal', () =
           for each row execute function fail_window_limit_write();
       `.execute(runtime.db);
 
-      // 1. Refusal outcome survives a save failure and reports the error.
-      const refused = await linking.link(scope);
-      expect(refused).toMatchObject({
+      expect(await linking.link(scope)).toMatchObject({
         kind: 'fall-back',
         maxCalls: 16,
         next: { kind: 'whole', maxCalls: 8 },
@@ -771,7 +759,6 @@ describe('remembering a workspace’s linking window size after a refusal', () =
       expect(reported[0]).toBeInstanceOf(JourneyLinkingWindowLimitError);
       expect(reported[0]?.cause).toBeInstanceOf(DatabaseQueryError);
 
-      // 2. Stored run (past the 15-minute hold) survives a clear failure and reports.
       refuse = false;
       const stored = await linking.link(scope);
       expect(stored).toMatchObject({

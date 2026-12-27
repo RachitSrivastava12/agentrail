@@ -194,33 +194,34 @@ export async function findLatestRunId(
 }
 
 /**
- * The workspace's remembered whole-window call cap and last refusal time, or
- * null when none is stored and a run starts from the normal cap.
+ * The workspace's remembered whole-window call cap and hold deadline, or null
+ * when none is stored and a run starts from the normal cap.
  */
 export async function findWindowLimit(
   executor: DatabaseExecutor,
   scope: WorkspaceScope,
-): Promise<{ readonly maxCalls: number; readonly refusedAt: Date } | null> {
+): Promise<{ readonly maxCalls: number; readonly holdUntil: Date } | null> {
   const row = await executor
     .selectFrom('journey_linking_window_limits')
-    .select(['max_calls', 'refused_at'])
+    .select(['max_calls', 'hold_until'])
     .where('org_id', '=', scope.orgId)
     .where('workspace_id', '=', scope.workspaceId)
     .executeTakeFirst();
   return row === undefined
     ? null
-    : { maxCalls: row.max_calls, refusedAt: row.refused_at };
+    : { maxCalls: row.max_calls, holdUntil: row.hold_until };
 }
 
 /**
- * Remembers a smaller whole-window call cap and refusal time after a refusal.
- * Never raises an already-smaller cap saved by another attempt.
+ * Remembers a whole-window call cap and hold deadline after a refusal. Keeps
+ * the later hold deadline on conflict so a short refusal cannot cut a longer
+ * refusal's hold.
  */
 export async function saveWindowLimit(
   executor: DatabaseExecutor,
   input: WorkspaceScope & {
     readonly maxCalls: number;
-    readonly refusedAt: Date;
+    readonly holdUntil: Date;
   },
 ): Promise<void> {
   await executor
@@ -229,12 +230,12 @@ export async function saveWindowLimit(
       org_id: input.orgId,
       workspace_id: input.workspaceId,
       max_calls: input.maxCalls,
-      refused_at: input.refusedAt,
+      hold_until: input.holdUntil,
     })
     .onConflict((conflict) =>
       conflict.columns(['org_id', 'workspace_id']).doUpdateSet({
-        max_calls: sql<number>`least(journey_linking_window_limits.max_calls, excluded.max_calls)`,
-        refused_at: sql<Date>`greatest(journey_linking_window_limits.refused_at, excluded.refused_at)`,
+        max_calls: input.maxCalls,
+        hold_until: sql<Date>`greatest(journey_linking_window_limits.hold_until, excluded.hold_until)`,
       }),
     )
     .execute();
@@ -243,7 +244,7 @@ export async function saveWindowLimit(
 /**
  * Raises a remembered whole-window call cap after a full stored whole run,
  * only if the stored row still holds the cap that run read. Leaves
- * `refused_at` untouched so subsequent full runs double without waiting again.
+ * `hold_until` untouched so subsequent full runs double without waiting again.
  */
 export async function raiseWindowLimit(
   executor: DatabaseExecutor,
@@ -262,22 +263,20 @@ export async function raiseWindowLimit(
 }
 
 /**
- * Removes a workspace's remembered whole-window call cap. When
- * `expectedMaxCalls` is given, removes it only while the row still holds that
- * value; when omitted, removes any stored cap (after a `proofs-only` or `skip`
- * run names one call as the cause).
+ * Removes a workspace's remembered whole-window call cap only while the row
+ * still holds `expectedMaxCalls` (either reaching the normal cap or clearing a
+ * floor-sized row after a `proofs-only` or `skip` run).
  */
 export async function deleteWindowLimit(
   executor: DatabaseExecutor,
-  input: WorkspaceScope & { readonly expectedMaxCalls?: number },
+  input: WorkspaceScope & { readonly expectedMaxCalls: number },
 ): Promise<void> {
-  let query = executor
+  await executor
     .deleteFrom('journey_linking_window_limits')
     .where('org_id', '=', input.orgId)
-    .where('workspace_id', '=', input.workspaceId);
-  if (input.expectedMaxCalls !== undefined)
-    query = query.where('max_calls', '=', input.expectedMaxCalls);
-  await query.execute();
+    .where('workspace_id', '=', input.workspaceId)
+    .where('max_calls', '=', input.expectedMaxCalls)
+    .execute();
 }
 
 /** One page's rows: a bounded response however large the backlog. */
