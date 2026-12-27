@@ -1,5 +1,8 @@
 import { type LinkageEvent } from '@agentrail/capture-schema';
-import type { JourneyAttribution } from '@agentrail/contracts';
+import type {
+  JourneyActorBasis,
+  JourneyAttribution,
+} from '@agentrail/contracts';
 
 import {
   NO_BEHAVIOUR,
@@ -110,21 +113,8 @@ export function summaryOf(
   };
 }
 
-/**
- * What the journey's own name does not say, as it covers only the steps
- * proven to its anchor: how many those are, whatever their state; the agents
- * its other proven groups name, each group named by the same rules from its
- * own steps; and whether its sign-in (`signedIn`, its row's) is on a step
- * proven to its anchor. Groups of one name and basis are counted together.
- * The engine read the wire of the anchor's group alone, so the others are
- * named without it.
- */
-export function attributionOf(
-  detail: LinkedJourneyDetail,
-  eventById: ReadonlyMap<string, LinkageEvent>,
-  signedIn: boolean,
-): JourneyAttribution {
-  const stepOf = stepReaderOf(detail);
+/** A stored journey's groups its proofs alone hold together, its anchor's apart. */
+function anchoredGroupsOf(detail: LinkedJourneyDetail) {
   const { eventId: anchor } = detail.journey.anchor;
   const groups = provenGroupsOf(detail.journey, detail.links);
   const own = groups.find((group) => group.includes(anchor));
@@ -132,13 +122,37 @@ export function attributionOf(
     throw new InconsistentLinkageError(
       'A stored journey does not hold its anchor.',
     );
+  return { own, others: groups.filter((group) => group !== own) };
+}
+
+/**
+ * Who a group beside the anchor's is, by the rules that name a journey, from
+ * its own steps: the engine read the wire of the anchor's group alone, so
+ * this one is named without it.
+ */
+const identityOfGroup = (steps: readonly ActorStep[]): JourneyIdentity =>
+  identityOf(steps, NO_BEHAVIOUR, steps);
+
+/**
+ * What the journey's own name does not say, as it covers only the steps
+ * proven to its anchor: how many those are, whatever their state; the agents
+ * its other proven groups name, each group named by the same rules from its
+ * own steps; and whether its sign-in (`signedIn`, its row's) is on a step
+ * proven to its anchor. Groups of one name and basis are counted together.
+ */
+export function attributionOf(
+  detail: LinkedJourneyDetail,
+  eventById: ReadonlyMap<string, LinkageEvent>,
+  signedIn: boolean,
+): JourneyAttribution {
+  const stepOf = stepReaderOf(detail);
+  const { own, others: groups } = anchoredGroupsOf(detail);
   const signInProven =
     signedIn && signedInOf(eventsUnder(own, eventById).map(stepOf));
   const others = new Map<string, JourneyAttribution['otherAgents'][number]>();
   for (const group of groups) {
-    if (group === own) continue;
     const steps = eventsUnder(group, eventById).map(stepOf);
-    const named = namedAgentOf(identityOf(steps, NO_BEHAVIOUR, steps));
+    const named = namedAgentOf(identityOfGroup(steps));
     if (named === null) continue;
     const key = JSON.stringify([named.name, named.basis]);
     const held = others.get(key);
@@ -149,5 +163,41 @@ export function attributionOf(
     steps: own.length,
     otherAgents: [...others.values()],
     signedIn: signedIn ? (signInProven ? 'proven' : 'inferred') : null,
+  };
+}
+
+/** Who took a step, how the name is known, and the model where one is. */
+export interface StepAgent {
+  /** Null where nothing proven to the step names anybody. */
+  readonly named: {
+    readonly name: string;
+    readonly basis: JourneyActorBasis;
+  } | null;
+  readonly model: string | null;
+}
+
+/**
+ * Reads who took a step of a journey: the agent of the proven group holding
+ * it. `own` is the journey row's own, which is the anchor's group's.
+ */
+export function stepAgentReaderOf(
+  detail: LinkedJourneyDetail,
+  eventById: ReadonlyMap<string, LinkageEvent>,
+  own: StepAgent,
+): (eventId: string) => StepAgent {
+  const stepOf = stepReaderOf(detail);
+  const groups = anchoredGroupsOf(detail);
+  return (eventId) => {
+    if (groups.own.includes(eventId)) return own;
+    const group = groups.others.find((each) => each.includes(eventId));
+    if (group === undefined)
+      throw new InconsistentLinkageError(
+        'A stored journey does not hold a step an outcome was decided by.',
+      );
+    const identity = identityOfGroup(eventsUnder(group, eventById).map(stepOf));
+    return {
+      named: namedAgentOf(identity),
+      model: identity.model?.name ?? null,
+    };
   };
 }

@@ -4,7 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { presentJourneySteps } from '../../src/modules/journey-linking/journeys-presentation.js';
 import { stepsForReader } from '../../src/modules/journey-linking/journeys-reader.js';
 import type { LinkedJourneyDetail } from '../../src/modules/journey-linking/output.js';
-import { attributionOf } from '../../src/modules/journey-linking/summary.js';
+import {
+  attributionOf,
+  stepAgentReaderOf,
+  type StepAgent,
+} from '../../src/modules/journey-linking/summary.js';
 import { baseEvent } from '../support/journey-paired-fixture.js';
 
 function example() {
@@ -288,11 +292,13 @@ function guessedInto({
     ambiguities: [],
     clockOffsets: [],
   };
-  return attributionOf(
-    detail,
-    new Map(events.map((event) => [event.id, event])),
-    signedInAt !== undefined,
-  );
+  const eventById = new Map(events.map((event) => [event.id, event]));
+  return {
+    ...attributionOf(detail, eventById, signedInAt !== undefined),
+    /** Who took a step, on a journey whose row says this. */
+    agentAt: (own: StepAgent, eventId: string) =>
+      stepAgentReaderOf(detail, eventById, own)(eventId),
+  };
 }
 
 describe('who took the steps a journey’s own name does not cover', () => {
@@ -333,6 +339,23 @@ describe('who took the steps a journey’s own name does not cover', () => {
   it('counts a held step under the name a proof joins it to', () => {
     expect(guessedInto().steps).toBe(2);
     expect(guessedInto({ held: ['claude-1', 'claude-2'] }).steps).toBe(2);
+  });
+
+  // Fails if someone names a step from that step alone (the Codex step that
+  // names nobody would be nobody's), or names the anchor's group from its own
+  // steps, which lack what the engine read of its wire: the row says it.
+  it('names who took a step by its group, and by the row in the anchor’s', () => {
+    const row: StepAgent = {
+      named: { name: 'Cursor', basis: 'observed' },
+      model: 'example-model',
+    };
+    const { agentAt } = guessedInto({ held: ['claude-2'] });
+    expect(agentAt(row, 'claude-2')).toEqual(row);
+    expect(agentAt(row, 'codex-2')).toEqual({
+      named: { name: 'Codex', basis: 'declared' },
+      model: null,
+    });
+    expect(agentAt(row, 'page')).toEqual({ named: null, model: null });
   });
 
   // Fails if someone reads a sign-in from every step the journey holds: one
