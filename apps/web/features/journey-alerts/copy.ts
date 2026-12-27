@@ -78,7 +78,7 @@ const REASONS: Record<NonNullable<JourneyAlertReplay['reason']>, string> = {
   agent_not_runnable:
     "The agent that stopped here is unnamed, or Agentrail can't run it in its test runs yet.",
   model_not_recorded:
-    "Model not recorded: the journey that raised this alert didn't record its model.",
+    "Model not recorded: the journey that raised this alert didn't record which model the agent that stopped used.",
 };
 
 const FAILURE_KINDS = {

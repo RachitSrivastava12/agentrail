@@ -178,7 +178,9 @@ export interface StepAgent {
 
 /**
  * Reads who took a step of a journey: the agent of the proven group holding
- * it. `own` is the journey row's own, which is the anchor's group's.
+ * it. `own` is the journey row's own, which is the anchor's group's. A group
+ * with an event the store no longer holds names nobody: the event that is
+ * gone could be the one that named it, or that named two.
  */
 export function stepAgentReaderOf(
   detail: LinkedJourneyDetail,
@@ -194,6 +196,8 @@ export function stepAgentReaderOf(
       throw new InconsistentLinkageError(
         'A stored journey does not hold a step an outcome was decided by.',
       );
+    if (!group.every((member) => eventById.has(member)))
+      return { named: null, model: null };
     const identity = identityOfGroup(eventsUnder(group, eventById).map(stepOf));
     return {
       named: namedAgentOf(identity),

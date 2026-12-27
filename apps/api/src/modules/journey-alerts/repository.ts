@@ -612,10 +612,12 @@ export function listProductionAttempts(
 }
 
 /**
- * Who each of these journeys' rows says walked it, as every read of a name
- * shows it: its harness, else its actor, with how that one is known, which
- * for a harness only the stored detail says. `proven` is whether every step
- * is proven to its anchor, so the row's name covers them all.
+ * Who each of these agents' journeys' rows says walked it, as every read of
+ * a name shows it: its harness, else its actor, an empty name being none,
+ * with how that one is known. For a harness only the stored detail says
+ * that; where its identity was not kept, the actor's stands for it, which an
+ * agent's row always has (`linked_journeys_actor_check`). `proven` is whether
+ * every step is proven to its anchor, so the row's name covers them all.
  */
 export function listJourneyNames(
   executor: DatabaseExecutor,
@@ -626,16 +628,21 @@ export function listJourneyNames(
     .select([
       'id',
       'run_id',
-      sql<string | null>`coalesce(actor_harness, actor_name)`.as('name'),
-      sql<JourneyActorBasis | null>`case
+      sql<string | null>`nullif(coalesce(actor_harness, actor_name), '')`.as(
+        'name',
+      ),
+      sql<JourneyActorBasis>`case
         when actor_harness is null then actor_basis::text
-        else detail #>> '{identity,harness,basis}'
+        else coalesce(
+          detail #>> '{identity,harness,basis}', actor_basis::text
+        )
       end`.as('basis'),
       'actor_model as model',
       sql<boolean>`inferred = 0 and ambiguous = 0`.as('proven'),
     ])
     .where('org_id', '=', input.orgId)
     .where('workspace_id', '=', input.workspaceId)
+    .where('actor_kind', '=', 'agent')
     .where('id', '=', sql<string>`any(${input.journeyIds}::text[])`)
     .execute();
 }
@@ -924,6 +931,12 @@ export interface OutcomeRow {
 }
 
 /**
+ * PostgreSQL takes at most 65,535 parameters in one statement, and an outcome
+ * binds 13: a page's journeys can count in enough jobs to pass that.
+ */
+const OUTCOMES_PER_STATEMENT = 4_000;
+
+/**
  * Preserve the original job version, timestamps and agent when resolving a
  * stop: a correction reads no step, so it names nobody.
  */
@@ -932,48 +945,49 @@ export async function insertOutcomes(
   scope: WorkspaceScope,
   outcomes: readonly OutcomeRow[],
 ): Promise<void> {
-  if (outcomes.length === 0) return;
-  await executor
-    .insertInto('journey_alert_outcomes')
-    .values(
-      outcomes.map((outcome) => ({
-        org_id: scope.orgId,
-        workspace_id: scope.workspaceId,
-        journey_id: outcome.journeyId,
-        kind: outcome.kind,
-        workflow_id: outcome.workflowId,
-        workflow_version_id: outcome.workflowVersionId,
-        result: outcome.result,
-        stop_id: outcome.stopId,
-        answer: outcome.answer,
-        ended_at: outcome.endedAt,
-        agent: outcome.agent,
-        agent_basis: outcome.agentBasis,
-        agent_model: outcome.agentModel,
-      })),
-    )
-    .onConflict((conflict) =>
-      conflict
-        .constraint('journey_alert_outcomes_journey_job_unique')
-        .doUpdateSet((eb) => ({
-          result: eb.ref('excluded.result'),
-          answer: eb.ref('excluded.answer'),
-          stop_id: eb.ref('excluded.stop_id'),
-        }))
-        .where('journey_alert_outcomes.org_id', '=', scope.orgId)
-        .where('journey_alert_outcomes.workspace_id', '=', scope.workspaceId)
-        .where('journey_alert_outcomes.result', '=', 'stopped')
-        .where((eb) =>
-          eb.or([
-            eb('excluded.result', '=', 'finished'),
-            eb.and([
-              eb('journey_alert_outcomes.answer', '=', 'unknown'),
-              eb('excluded.answer', '=', 'failed'),
+  const rows = outcomes.map((outcome) => ({
+    org_id: scope.orgId,
+    workspace_id: scope.workspaceId,
+    journey_id: outcome.journeyId,
+    kind: outcome.kind,
+    workflow_id: outcome.workflowId,
+    workflow_version_id: outcome.workflowVersionId,
+    result: outcome.result,
+    stop_id: outcome.stopId,
+    answer: outcome.answer,
+    ended_at: outcome.endedAt,
+    agent: outcome.agent,
+    agent_basis: outcome.agentBasis,
+    agent_model: outcome.agentModel,
+  }));
+  for (let at = 0; at < rows.length; at += OUTCOMES_PER_STATEMENT)
+    // Sequential: one transaction, so one connection.
+    // eslint-disable-next-line no-await-in-loop
+    await executor
+      .insertInto('journey_alert_outcomes')
+      .values(rows.slice(at, at + OUTCOMES_PER_STATEMENT))
+      .onConflict((conflict) =>
+        conflict
+          .constraint('journey_alert_outcomes_journey_job_unique')
+          .doUpdateSet((eb) => ({
+            result: eb.ref('excluded.result'),
+            answer: eb.ref('excluded.answer'),
+            stop_id: eb.ref('excluded.stop_id'),
+          }))
+          .where('journey_alert_outcomes.org_id', '=', scope.orgId)
+          .where('journey_alert_outcomes.workspace_id', '=', scope.workspaceId)
+          .where('journey_alert_outcomes.result', '=', 'stopped')
+          .where((eb) =>
+            eb.or([
+              eb('excluded.result', '=', 'finished'),
+              eb.and([
+                eb('journey_alert_outcomes.answer', '=', 'unknown'),
+                eb('excluded.answer', '=', 'failed'),
+              ]),
             ]),
-          ]),
-        ),
-    )
-    .execute();
+          ),
+      )
+      .execute();
 }
 
 /**

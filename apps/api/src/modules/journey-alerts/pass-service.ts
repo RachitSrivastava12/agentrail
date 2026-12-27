@@ -12,10 +12,7 @@ import {
 import { InvariantViolationError } from '../../errors/index.js';
 import type { QueueBacklogProbe } from '../../ports/queue-backlog-probe.js';
 import { attemptForAlerts, correctedOutcome } from './attempts.js';
-import {
-  InconsistentLinkageError,
-  linkedJourneyDetailSchema,
-} from '../journey-linking/output.js';
+import { linkedJourneyDetailSchema } from '../journey-linking/output.js';
 import { queueSettledAt } from '../journey-linking/settlement.js';
 import {
   stepAgentReaderOf,
@@ -147,12 +144,7 @@ function rowAgentOf(
   row: Awaited<ReturnType<typeof listJourneyNames>>[number],
 ): StepAgent {
   const { name, basis, model } = row;
-  if (name === null) return { named: null, model };
-  if (basis === null)
-    throw new InconsistentLinkageError(
-      'A stored journey names an agent and not how it is known.',
-    );
-  return { named: { name, basis }, model };
+  return { named: name === null ? null : { name, basis }, model };
 }
 
 /** What the write stored; null when the workspace was gone by then. */

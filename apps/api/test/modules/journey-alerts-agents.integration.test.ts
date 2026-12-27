@@ -6,6 +6,7 @@ import {
   createFirstAlertService,
   createJourneyAlertsPassService,
 } from '../../src/modules/journey-alerts/index.js';
+import { insertOutcomes } from '../../src/modules/journey-alerts/repository.js';
 import {
   readEarliestStopJourneys,
   readJobAgents,
@@ -340,6 +341,82 @@ describe('who an alert names', () => {
     });
   });
 
+  // Fails if someone keeps the actor's basis for a harness's name, throws
+  // where the identity that says a harness's was never kept (every alert of
+  // the workspace would stop), or names an alert by an empty name, which no
+  // alert email can carry.
+  it.each([
+    {
+      row: 'a harness known otherwise than its actor',
+      change: sql`actor_basis = 'verified'`,
+      stored: { agent: 'Claude Code', agent_basis: 'declared' },
+    },
+    {
+      row: 'a harness whose identity was not kept',
+      change: sql`actor_basis = 'verified', detail = detail - 'identity'`,
+      stored: { agent: 'Claude Code', agent_basis: 'verified' },
+    },
+    {
+      row: 'an empty name',
+      change: sql`actor_harness = null, actor_name = ''`,
+      stored: { agent: null, agent_basis: 'unnamed' },
+    },
+  ])('reads how the name is known from $row', async ({ change, stored }) => {
+    await withApiDatabaseTestFixture(async ({ runtime }) => {
+      const visit = await evaluatedVisit(runtime, [
+        read('a-1', 0, 'session-a', CLAUDE),
+        read('b-1', 1_000, 'session-b', CODEX),
+        refused('a-2', 2_000, 'session-a', CLAUDE),
+      ]);
+      const { orgId, workspaceId } = visit.scope;
+      await sql`
+        update linked_journeys set ${change}
+        where org_id = ${orgId} and workspace_id = ${workspaceId}
+      `.execute(runtime.db);
+      await runtime.db
+        .deleteFrom('journey_alert_outcomes')
+        .where('org_id', '=', orgId)
+        .where('workspace_id', '=', workspaceId)
+        .execute();
+      await visit.evaluate();
+      expect(await outcomeOf(runtime, visit)).toMatchObject(stored);
+    });
+  });
+
+  // Fails if someone binds a page's outcomes in one statement: PostgreSQL
+  // takes 65,535 parameters, and the page would fail again on every pass.
+  it('stores more outcomes than one statement can bind', async () => {
+    await withApiDatabaseTestFixture(async ({ runtime }) => {
+      const { scope } = await workspace(
+        runtime,
+        'alerts',
+        { now: NOW },
+        guessingEngine(),
+      );
+      const outcomes = Array.from({ length: 5_200 }, (_, index) => ({
+        journeyId: `journey:${String(index)}`,
+        kind: 'none' as const,
+        workflowId: null,
+        workflowVersionId: null,
+        result: null,
+        stopId: null,
+        answer: null,
+        endedAt: NOW,
+        agent: null,
+        agentBasis: null,
+        agentModel: null,
+      }));
+      await insertOutcomes(runtime.db, scope, outcomes);
+      const { stored } = await runtime.db
+        .selectFrom('journey_alert_outcomes')
+        .select(sql<string>`count(*)`.as('stored'))
+        .where('org_id', '=', scope.orgId)
+        .where('workspace_id', '=', scope.workspaceId)
+        .executeTakeFirstOrThrow();
+      expect(Number(stored)).toBe(outcomes.length);
+    });
+  });
+
   // Fails if someone lets a correction, which reads no step, clear the agent
   // the pass stored: the job would be finished by the journey's own agent.
   it('keeps the stored agent when a late attempt corrects the outcome', async () => {
@@ -351,6 +428,8 @@ describe('who an alert names', () => {
       const { workflow_id: workflowId } = await runtime.db
         .selectFrom('journey_alert_stops')
         .select('workflow_id')
+        .where('org_id', '=', visit.scope.orgId)
+        .where('workspace_id', '=', visit.scope.workspaceId)
         .where('id', '=', visit.stopId)
         .executeTakeFirstOrThrow();
       if (workflowId === null) throw new Error('The stop names no job.');

@@ -233,10 +233,13 @@ const guess = (from: string, to: string): StoredLink => ({
 function guessedInto({
   signedInAt,
   held = [],
+  gone,
   actors = {},
 }: {
   signedInAt?: string;
   held?: readonly string[];
+  /** An event the store no longer holds when a step's agent is read. */
+  gone?: string;
   actors?: Readonly<Record<string, Partial<LinkageEvent['actor']>>>;
 } = {}) {
   const agents = {
@@ -297,7 +300,11 @@ function guessedInto({
     ...attributionOf(detail, eventById, signedInAt !== undefined),
     /** Who took a step, on a journey whose row says this. */
     agentAt: (own: StepAgent, eventId: string) =>
-      stepAgentReaderOf(detail, eventById, own)(eventId),
+      stepAgentReaderOf(
+        detail,
+        new Map([...eventById].filter(([id]) => id !== gone)),
+        own,
+      )(eventId),
   };
 }
 
@@ -356,6 +363,16 @@ describe('who took the steps a journey’s own name does not cover', () => {
       model: null,
     });
     expect(agentAt(row, 'page')).toEqual({ named: null, model: null });
+  });
+
+  // Fails if someone names a group from what is left of it, or throws where a
+  // step of it is gone: the alerts pass would stop for the whole workspace.
+  it('names nobody for a group that lost one of its events', () => {
+    const { agentAt } = guessedInto({ gone: 'codex-2' });
+    expect(agentAt({ named: null, model: null }, 'codex-1')).toEqual({
+      named: null,
+      model: null,
+    });
   });
 
   // Fails if someone reads a sign-in from every step the journey holds: one
