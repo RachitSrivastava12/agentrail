@@ -17,7 +17,7 @@ import type {
   LinkingEngine,
   ReopenReach,
 } from '../../ports/linking-engine.js';
-import { rawCrawlerOf } from './actors.js';
+import { rawCrawlerOf, traceDeciding } from './actors.js';
 import { storedBehaviourOf, storedIdentityOf } from './behaviour.js';
 import {
   diffReopenedJourneys,
@@ -34,10 +34,12 @@ import {
 } from './output.js';
 import {
   deleteJourneys,
+  deleteWindowLimit,
   READ_PAGE,
   findLatestRunId,
   findLinkedEventIds,
   countLiveSourcesBySurface,
+  findKeysOfOpenJourneys,
   findLiveWorkspaceLinking,
   findOpenJourneyIdsByEventPage,
   findOpenJourneyIdsByKeyPage,
@@ -45,6 +47,7 @@ import {
   findPendingCall,
   findPendingCallsPage,
   findStaleJourneys,
+  findWindowLimit,
   findWorkspacesWithPendingCalls,
   hasPendingCalls,
   insertCoverage,
@@ -56,9 +59,11 @@ import {
   lockRunWrites,
   markCallsLinked,
   newestRawCall,
+  raiseWindowLimit,
   readJourneySnapshots,
   readPgSnapshot,
   recordLinkingInputDifference,
+  saveWindowLimit,
   sumJourneyEvents,
 } from './repository.js';
 import {
@@ -119,6 +124,15 @@ import { summaryOf } from './summary.js';
  */
 function joinKeySha256(key: string): string {
   return createHash('sha256').update(key, 'utf8').digest('hex');
+}
+
+/** The traces these steps are in. */
+function tracesOf(events: readonly LinkageEvent[]): Set<string> {
+  return new Set(
+    events.flatMap((event) =>
+      event.span === null ? [] : [event.span.traceId],
+    ),
+  );
 }
 
 export interface WorkspaceScope {
@@ -203,6 +217,8 @@ export type LinkOutcome =
       readonly insertedJourneys: number;
       /** Whether this run left pending calls for the next: those after a gap. */
       readonly hasMoreCalls: boolean;
+      /** The whole-window call cap this run started from; absent on `proofs-only`. */
+      readonly maxCalls?: number;
     } & LinkTimings &
       LinkPhases)
   /** The linker would not take this attempt; nothing was stored. */
@@ -212,6 +228,8 @@ export type LinkOutcome =
       readonly refusal: LinkRefusal;
       /** The linker's own error or the counts, for the logs. */
       readonly detail: string;
+      /** The whole-window call cap this attempt started from; absent on `proofs-only`. */
+      readonly maxCalls?: number;
     } & LinkPhases)
   /** A call no link would take was marked linked and joined nothing. */
   | ({
@@ -230,18 +248,28 @@ export interface JourneyLinkingService {
    * after a gap longer than the window, or past a run's cap on new events,
    * are left for the next run. When the linker refuses, the answer names
    * the next attempt, which the caller makes as a step of its own: half the
-   * calls down to one, then that call by proofs alone, then skipped. A run
-   * after one that stored anything starts from the normal size again.
+   * calls down to one, then that call by proofs alone, then skipped. A refused
+   * whole attempt with more than one call remembers the halved size (floored
+   * at 16) and holds it for three times that refusal's duration; once the hold
+   * ends, each full stored whole run doubles it back toward the normal size,
+   * and a stored `proofs-only` or `skip` run clears a floor-sized row.
    */
   link(scope: WorkspaceScope, attempt?: LinkAttempt): Promise<LinkOutcome>;
+  /**
+   * Whether `link` would find a call: false exactly where it would answer
+   * `up-to-date` or `workspace-gone`, by the same reads. A run is asked for on
+   * this answer and asks again when it ends, so one that said yes where `link`
+   * finds nothing would have the two wake each other for ever.
+   */
+  hasCallsToLink(scope: WorkspaceScope): Promise<boolean>;
   /** Workspaces with a call no run has linked, across tenants, a page at a time. */
   pendingWorkspaces(page: WorkspacePage): Promise<WorkspaceScope[]>;
   /**
    * Of these workspaces, in the order given, those stalled since `since`:
    * holding work a run could take that was received at or before it, and
    * having stored no run that started since. A quiet workspace's call that
-   * has not waited that long yet is not a stall: its debounced run may not
-   * have come. The sweep's check, over the scopes it found pending.
+   * has not waited that long yet is not a stall: its run may not have come
+   * yet. The sweep's check, over the scopes it found pending.
    */
   workspacesStalledSince(
     scopes: readonly WorkspaceScope[],
@@ -265,6 +293,15 @@ export class LinkingSupersededError extends Error {
  */
 export class JourneyLinkRefusedError extends Error {
   override readonly name = 'JourneyLinkRefusedError';
+}
+
+/**
+ * Saving, updating, or clearing a workspace's remembered linking window size
+ * failed. The refusal or stored run that triggered it still stands; this
+ * reports the failure so it is never hidden.
+ */
+export class JourneyLinkingWindowLimitError extends Error {
+  override readonly name = 'JourneyLinkingWindowLimitError';
 }
 
 /**
@@ -298,6 +335,23 @@ export async function linkBesideRead<Linked, Read>(
 }
 
 const MINUTE_MS = 60_000;
+
+/**
+ * Multiple of a refused attempt's duration to hold the remembered window size
+ * before full runs begin doubling it back up. Holding for three times the
+ * refusal duration keeps probing larger windows to at most about a quarter of
+ * the time whether a refusal took seconds or the full five-minute timeout.
+ */
+const WINDOW_LIMIT_HOLD_FACTOR = 3;
+
+/**
+ * Smallest window size saved for future runs. A tiny window that is refused
+ * says more about the calls in it than about how many calls a run can take,
+ * and saving 1 pins a busy workspace to single-call runs for the whole hold.
+ * The fallback chain itself still halves down to 1; a workspace that genuinely
+ * can take fewer than 16 calls pays up to four extra refusals per chain.
+ */
+const WINDOW_LIMIT_FLOOR = 16;
 
 /**
  * Events one run holds at most, new and reopened together with the signed-in
@@ -335,6 +389,13 @@ const FRAMES_PER_PAGE_VIEW = 10_000;
  */
 const FRAMES_PER_RUN = 1_000_000;
 
+/**
+ * How far from a run's calls it looks for the edge half of a request. The
+ * edge and the app server each send their own half within seconds, and an SDK
+ * stops retrying within a minute.
+ */
+const REQUEST_HALVES_APART_MS = 10 * 60_000;
+
 type PendingCall = Awaited<ReturnType<typeof findPendingCall>>[number];
 type Executor = Parameters<typeof hasPendingCalls>[0];
 type LinkingSettings = NonNullable<
@@ -350,7 +411,8 @@ type ReadContext = {
   readonly checkCalls: boolean;
   /**
    * `clickhouse` mode: unkeyed crawler visits are counted and not linked. A crawler-only call is never pending; a mixed call's
-   * crawler events are dropped here, after its count check counted them.
+   * crawler events are dropped here, after its count check counted them, and
+   * so are the app server's steps of a visit dropped at the edge.
    */
   readonly dropCrawlers: boolean;
 };
@@ -922,20 +984,120 @@ export function createJourneyLinkingService(deps: {
     return [...new Set([...byKey, ...beyondKeys].map((row) => row.id))];
   }
 
+  /** Of these traces, those a crawler opened near this stretch's calls. */
+  async function openedByCrawlers(
+    read: ReadContext,
+    scope: WorkspaceScope,
+    segment: readonly PendingCall[],
+    traceIds: readonly string[],
+  ): Promise<Set<string>> {
+    if (traceIds.length === 0) return new Set();
+    const received = segment.map((call) => call.received_at.getTime());
+    return read.raw.crawlerTraces(scope, {
+      traceIds,
+      receivedFrom: new Date(Math.min(...received) - REQUEST_HALVES_APART_MS),
+      receivedTo: new Date(Math.max(...received) + REQUEST_HALVES_APART_MS),
+    });
+  }
+
+  /**
+   * Of these traces, those no open journey holds. A journey that holds one
+   * has a step of it from an earlier run, and what comes later joins it.
+   */
+  async function heldByNoJourney(
+    read: ReadContext,
+    scope: WorkspaceScope,
+    settledBefore: Date,
+    traceIds: ReadonlySet<string>,
+  ): Promise<Set<string>> {
+    const byKey = new Map(
+      [...traceIds].map((traceId) => [
+        joinKeySha256(`trace:${traceId}`),
+        traceId,
+      ]),
+    );
+    const held = await findKeysOfOpenJourneys(read.executor, {
+      ...scope,
+      settledBefore,
+      keySha256s: [...byKey.keys()],
+    });
+    for (const row of held) byKey.delete(row.key_sha256);
+    return new Set(byKey.values());
+  }
+
+  /**
+   * The events without a crawler's visits: neither the edge's step nor, once
+   * that is dropped, the app server's steps of the same request. With them
+   * go the traces no step of this run and no open journey is left in, whose
+   * telemetry says nothing of a journey.
+   */
+  async function withoutCrawlerVisits(
+    read: ReadContext,
+    scope: WorkspaceScope,
+    input: {
+      readonly segment: readonly PendingCall[];
+      readonly settledBefore: Date;
+      readonly events: readonly LinkageEvent[];
+      readonly work: readonly { readonly trace_id: string }[];
+    },
+  ) {
+    const visits: LinkageEvent[] = [];
+    const linkable: LinkageEvent[] = [];
+    for (const event of input.events)
+      (rawCrawlerOf(event) === '' ? linkable : visits).push(event);
+    // A request this run links by another of its steps keeps the rest: by
+    // the edge's, or by one that shows its caller, on any surface. A
+    // browser's step is no part of the request, and keeps none of it.
+    const linkedAnyway = tracesOf(
+      linkable.filter(
+        (event) => event.surface !== 'browser' && traceDeciding(event) === null,
+      ),
+    );
+    // A span may come a call before its step, or after: its trace is asked
+    // for as the step's is. A log outside any trace has none to ask for.
+    const undecided = [
+      ...linkable.map(traceDeciding),
+      ...input.work.map((group) => group.trace_id),
+    ].filter(
+      (traceId): traceId is string =>
+        traceId !== null && traceId !== '' && !linkedAnyway.has(traceId),
+    );
+    const opened = await openedByCrawlers(read, scope, input.segment, [
+      ...new Set(undecided),
+    ]);
+    const droppedTraces = await heldByNoJourney(
+      read,
+      scope,
+      input.settledBefore,
+      new Set([...opened, ...tracesOf(visits)]),
+    );
+    const newEvents = linkable.filter((event) => {
+      const traceId = traceDeciding(event);
+      return (
+        traceId === null || !opened.has(traceId) || !droppedTraces.has(traceId)
+      );
+    });
+    // The run reads a kept step's trace, a browser's too, so its telemetry
+    // stays with it.
+    for (const traceId of tracesOf(newEvents)) droppedTraces.delete(traceId);
+    return {
+      newEvents,
+      crawlerEvents: visits.length,
+      crawlerServerEvents: linkable.length - newEvents.length,
+      droppedTraces,
+    };
+  }
+
   async function readPendingInputs(
     read: ReadContext,
     scope: WorkspaceScope,
     segment: readonly PendingCall[],
+    settledBefore: Date,
   ) {
     const { executor: tx, raw, checkCalls, parts } = read;
     const callIds = segment.map((call) => call.id);
     if (checkCalls) await verifyCallCounts(raw, scope, segment);
-    const work = await findPendingTelemetryWork(tx, scope, callIds);
-    const counts = await raw.countTelemetrySpans(scope, [
-      ...new Set(work.map((group) => group.trace_id)),
-    ]);
-    if (parts !== undefined) parts.span_counts = [...counts];
-    const selected = selectTelemetryWork(work, counts, telemetryLimits);
+    const pendingWork = await findPendingTelemetryWork(tx, scope, callIds);
     const unique = await timed(read.phases, 'readNewEventsMs', () =>
       readNewEvents(read, scope, segment),
     );
@@ -944,18 +1106,43 @@ export function createJourneyLinkingService(deps: {
       ? segment.reduce((sum, call) => sum + call.pending_events, 0) -
         unique.length
       : 0;
-    const newEvents = read.dropCrawlers
-      ? unique.filter((event) => rawCrawlerOf(event) === '')
-      : unique;
-    const crawlerEvents = unique.length - newEvents.length;
+    const { newEvents, crawlerEvents, crawlerServerEvents, droppedTraces } =
+      read.dropCrawlers
+        ? await timed(read.phases, 'readNewEventsMs', () =>
+            withoutCrawlerVisits(read, scope, {
+              segment,
+              settledBefore,
+              events: unique,
+              work: pendingWork,
+            }),
+          )
+        : {
+            newEvents: unique,
+            crawlerEvents: 0,
+            crawlerServerEvents: 0,
+            droppedTraces: new Set<string>(),
+          };
     if (parts !== undefined) parts.new_events = newEvents;
+    // Before any span is counted: a dropped request's take none of the
+    // run's budget, reach no journey and leave no diagnostic.
+    const work = pendingWork.filter(
+      (group) => !droppedTraces.has(group.trace_id),
+    );
+    const counts = await raw.countTelemetrySpans(scope, [
+      ...new Set(work.map((group) => group.trace_id)),
+    ]);
+    if (parts !== undefined) parts.span_counts = [...counts];
     return {
       callIds,
-      work,
-      selected,
+      onlyFrames: unique.length === 0 && pendingWork.length === 0,
+      selected: selectTelemetryWork(work, counts, telemetryLimits),
+      droppedWork: pendingWork.filter((group) =>
+        droppedTraces.has(group.trace_id),
+      ),
       newEvents,
       duplicatesDropped,
       crawlerEvents,
+      crawlerServerEvents,
     };
   }
 
@@ -974,18 +1161,20 @@ export function createJourneyLinkingService(deps: {
   ) {
     const { executor: tx, raw, parts } = read;
     const [first] = segment;
+    // A journey settles by what arrived, even if the job runs much later.
+    const settledBefore = new Date(first.received_at.getTime() - windowMs);
     const {
       callIds,
-      work,
+      onlyFrames,
       selected,
+      droppedWork,
       newEvents,
       duplicatesDropped,
       crawlerEvents,
-    } = await readPendingInputs(read, scope, segment);
-    // A journey settles by what arrived, even if the job runs much later.
-    const settledBefore = new Date(first.received_at.getTime() - windowMs);
+      crawlerServerEvents,
+    } = await readPendingInputs(read, scope, segment, settledBefore);
     // Only a whole link reaches the page view of a call that brought frames alone.
-    if (proofsOnly && newEvents.length === 0 && work.length === 0)
+    if (proofsOnly && onlyFrames)
       return {
         kind: 'past-budget',
         callIds,
@@ -1076,7 +1265,9 @@ export function createJourneyLinkingService(deps: {
       kind: 'fits',
       duplicatesDropped,
       crawlerEvents,
+      crawlerServerEvents,
       selected,
+      droppedWork,
       callIds,
       settledBefore,
       newEvents,
@@ -1210,7 +1401,101 @@ export function createJourneyLinkingService(deps: {
       parts.frames = frames;
       parts.coverage_counts = recentEvents;
     }
-    return { kind: 'read', frames, telemetry, recentEvents } as const;
+    return {
+      kind: 'read',
+      frames,
+      telemetry: {
+        ...telemetry,
+        // Nothing of a dropped request is left for a later run.
+        completedWork: [...telemetry.completedWork, ...stretch.droppedWork],
+      },
+      recentEvents,
+    } as const;
+  }
+
+  async function updateWindowLimit(
+    action: 'save' | 'update' | 'clear',
+    work: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await withDatabaseErrorTranslation(work);
+    } catch (error: unknown) {
+      reportFailure(
+        new JourneyLinkingWindowLimitError(
+          `Failed to ${action} the workspace's remembered journey linking window size`,
+          { cause: error },
+        ),
+      );
+    }
+  }
+
+  type SavedWindowLimit = NonNullable<
+    Awaited<ReturnType<typeof findWindowLimit>>
+  >;
+
+  async function resolveAttempt(
+    tx: Executor,
+    scope: WorkspaceScope,
+    attempt: ReadAttempt | undefined,
+  ): Promise<{
+    readonly resolvedAttempt: ReadAttempt;
+    readonly savedLimit: SavedWindowLimit | null;
+  }> {
+    if (attempt?.kind === 'proofs-only')
+      return { resolvedAttempt: attempt, savedLimit: null };
+    const savedLimit = await findWindowLimit(tx, scope);
+    const maxCalls = Math.min(
+      attempt?.maxCalls ?? maxCallsPerRun,
+      savedLimit?.maxCalls ?? maxCallsPerRun,
+    );
+    return {
+      resolvedAttempt: { kind: 'whole', maxCalls },
+      savedLimit,
+    };
+  }
+
+  /**
+   * Moves the remembered size on after a stored run. A whole run that held no
+   * event, as where every step was a dropped crawler's, shows nothing of how
+   * many calls a link can take, so it leaves the size as it was. One that held
+   * any counts all its calls: which call brought a dropped step is not known,
+   * and a site crawled all day would never leave a small size otherwise.
+   */
+  async function advanceWindowLimitAfterLink(
+    scope: WorkspaceScope,
+    resolvedAttempt: ReadAttempt,
+    savedLimit: SavedWindowLimit | null,
+    linked: { readonly calls: number; readonly events: number },
+  ): Promise<void> {
+    if (resolvedAttempt.kind === 'proofs-only') {
+      await updateWindowLimit('clear', () =>
+        deleteWindowLimit(db, {
+          ...scope,
+          expectedMaxCalls: WINDOW_LIMIT_FLOOR,
+        }),
+      );
+      return;
+    }
+    if (savedLimit === null) return;
+    const effectiveSaved = Math.min(savedLimit.maxCalls, maxCallsPerRun);
+    if (linked.events === 0 || linked.calls < effectiveSaved) return;
+    if (now().getTime() < savedLimit.holdUntil.getTime()) return;
+    const doubled = effectiveSaved * 2;
+    if (doubled >= maxCallsPerRun)
+      await updateWindowLimit('clear', () =>
+        deleteWindowLimit(db, {
+          ...scope,
+          expectedMaxCalls: savedLimit.maxCalls,
+        }),
+      );
+    else
+      await updateWindowLimit('update', () =>
+        raiseWindowLimit(db, {
+          ...scope,
+          expectedMaxCalls: savedLimit.maxCalls,
+          nextMaxCalls: doubled,
+        }),
+      );
   }
 
   async function readSnapshot(
@@ -1218,7 +1503,7 @@ export function createJourneyLinkingService(deps: {
     scope: WorkspaceScope,
     linking: LinkingSettings,
     startedAt: Date,
-    attempt: ReadAttempt,
+    attempt: ReadAttempt | undefined,
     phases: PhaseClock,
   ) {
     const { windowMinutes, streamLayer, mode, queueEnteredAt } = linking;
@@ -1234,6 +1519,11 @@ export function createJourneyLinkingService(deps: {
       sequential: true,
     });
     const latestRunId = await findLatestRunId(tx, scope);
+    const { resolvedAttempt, savedLimit } = await resolveAttempt(
+      tx,
+      scope,
+      attempt,
+    );
     const read: ReadContext = {
       executor: tx,
       raw,
@@ -1251,20 +1541,24 @@ export function createJourneyLinkingService(deps: {
             scope,
             windowMs,
             reach,
-            attempt,
+            resolvedAttempt,
             checkCalls ? (bound ?? undefined) : undefined,
           );
     if (stretch === null)
       return {
-        kind: attempt.kind === 'whole' ? 'up-to-date' : 'call-gone',
+        kind: resolvedAttempt.kind === 'whole' ? 'up-to-date' : 'call-gone',
       } as const;
-    if (stretch.kind === 'past-budget') return stretch;
+    if (stretch.kind === 'past-budget')
+      return { ...stretch, resolvedAttempt } as const;
     const since = new Date(startedAt.getTime() - windowMs);
     const finished = await finishRead(read, scope, stretch, since);
-    if (finished.kind === 'past-budget') return finished;
+    if (finished.kind === 'past-budget')
+      return { ...finished, resolvedAttempt } as const;
     return {
       ...stretch,
       ...finished,
+      resolvedAttempt,
+      savedLimit,
       mode,
       bound,
       pgSnapshot,
@@ -1286,7 +1580,7 @@ export function createJourneyLinkingService(deps: {
   async function snapshot(
     scope: WorkspaceScope,
     startedAt: Date,
-    attempt: ReadAttempt,
+    attempt: ReadAttempt | undefined,
     phases: PhaseClock,
   ) {
     const linking = await findLiveWorkspaceLinking(db, scope);
@@ -1486,6 +1780,12 @@ export function createJourneyLinkingService(deps: {
     });
     const timings = elapsed(started, writing);
     if (stored.kind !== 'skipped') return stored;
+    await updateWindowLimit('clear', () =>
+      deleteWindowLimit(db, {
+        ...scope,
+        expectedMaxCalls: WINDOW_LIMIT_FLOOR,
+      }),
+    );
     reportFailure(
       new JourneyLinkRefusedError(
         `Linking skipped a call, so its ${counted(stored.accepted, 'event', 'events')}, ${counted(stored.frameBatches, 'frame batch', 'frame batches')} and ${counted(stored.telemetryRecords, 'telemetry record', 'telemetry records')} join no journey: the linker refused it (${attempt.refusal}): ${attempt.detail}`,
@@ -1501,27 +1801,54 @@ export function createJourneyLinkingService(deps: {
   }
 
   return {
-    async link(scope, attempt = { kind: 'whole', maxCalls: maxCallsPerRun }) {
+    async link(scope, attempt) {
       const startedAt = now();
       const started = performance.now();
-      if (attempt.kind === 'skip')
+      if (attempt?.kind === 'skip')
         return skipCall(scope, attempt, startedAt, started);
       const phases = phaseClock();
       const read = await snapshot(scope, startedAt, attempt, phases);
-      const fallBack = (
+      const fallBack = async (
+        resolved: ReadAttempt,
         callIds: readonly string[],
         refusal: LinkRefusal,
         detail: string,
-      ) =>
-        ({
+      ) => {
+        const next = nextAttempt(resolved, callIds, refusal, detail);
+        if (resolved.kind === 'whole' && next.kind === 'whole') {
+          const remembered = Math.max(next.maxCalls, WINDOW_LIMIT_FLOOR);
+          if (remembered < maxCallsPerRun) {
+            const refusedAt = now();
+            const holdUntil = new Date(
+              refusedAt.getTime() +
+                WINDOW_LIMIT_HOLD_FACTOR *
+                  Math.max(0, refusedAt.getTime() - startedAt.getTime()),
+            );
+            await updateWindowLimit('save', () =>
+              saveWindowLimit(db, {
+                ...scope,
+                maxCalls: remembered,
+                holdUntil,
+              }),
+            );
+          }
+        }
+        return {
           kind: 'fall-back',
-          next: nextAttempt(attempt, callIds, refusal, detail),
+          next,
           refusal,
           detail,
+          ...(resolved.kind === 'whole' ? { maxCalls: resolved.maxCalls } : {}),
           ...phasesOf(phases),
-        }) as const;
+        } as const;
+      };
       if (read.kind === 'past-budget')
-        return fallBack(read.callIds, 'too-large', read.detail);
+        return fallBack(
+          read.resolvedAttempt,
+          read.callIds,
+          'too-large',
+          read.detail,
+        );
       if (read.kind !== 'read') return read;
 
       const previous = new Map<string, Placement>(
@@ -1574,7 +1901,8 @@ export function createJourneyLinkingService(deps: {
             tenant: scope.workspaceId,
             events,
             witnesses: read.witnesses,
-            layer: attempt.kind === 'whole' ? 'inference' : 'proofs',
+            layer:
+              read.resolvedAttempt.kind === 'whole' ? 'inference' : 'proofs',
             streamLayer: read.streamLayer,
             frames: read.frames.map((batch) => ({
               page: batch.page_event_id,
@@ -1589,7 +1917,12 @@ export function createJourneyLinkingService(deps: {
         ),
       );
       if (outcome.kind === 'refused')
-        return fallBack(read.callIds, outcome.refusal, outcome.detail);
+        return fallBack(
+          read.resolvedAttempt,
+          read.callIds,
+          outcome.refusal,
+          outcome.detail,
+        );
       const { linkage } = outcome;
       const drivers = new Map<string, StepDriver>(
         outcome.drivers.map((read) => [
@@ -1717,7 +2050,7 @@ export function createJourneyLinkingService(deps: {
       );
 
       const { comparison, failure } =
-        (await compareSnapshot(scope, attempt, read)) ?? {};
+        (await compareSnapshot(scope, read.resolvedAttempt, read)) ?? {};
       const writing = performance.now();
       const stored = await db.transaction().execute(async (tx) => {
         // The run's own lock first, so two writes never interleave and one
@@ -1765,7 +2098,10 @@ export function createJourneyLinkingService(deps: {
               ? { duplicates_dropped: read.duplicatesDropped }
               : {}),
             ...(read.mode === 'clickhouse'
-              ? { crawler_events: read.crawlerEvents }
+              ? {
+                  crawler_events: read.crawlerEvents,
+                  crawler_server_events: read.crawlerServerEvents,
+                }
               : {}),
             ...(comparison === undefined
               ? {}
@@ -1846,6 +2182,12 @@ export function createJourneyLinkingService(deps: {
       const timings = elapsed(started, writing);
       if (stored.kind !== 'linked') return stored;
       const { journeyStorageMode, ...linked } = stored;
+      await advanceWindowLimitAfterLink(
+        scope,
+        read.resolvedAttempt,
+        read.savedLimit,
+        { calls: read.callIds.length, events: baseEvents.length },
+      );
       if (comparison !== undefined)
         deps.observeRawInputComparison?.(comparison, linked.runId, failure);
       if (
@@ -1883,7 +2225,21 @@ export function createJourneyLinkingService(deps: {
           },
         });
       }
-      return { ...linked, ...timings, ...phasesOf(phases) };
+      return {
+        ...linked,
+        ...(read.resolvedAttempt.kind === 'whole'
+          ? { maxCalls: read.resolvedAttempt.maxCalls }
+          : {}),
+        ...timings,
+        ...phasesOf(phases),
+      };
+    },
+
+    async hasCallsToLink(scope) {
+      return (
+        (await findLiveWorkspaceLinking(db, scope)) !== null &&
+        (await hasPendingCalls(db, scope))
+      );
     },
 
     async pendingWorkspaces(page) {
