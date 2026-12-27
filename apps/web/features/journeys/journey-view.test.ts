@@ -64,7 +64,7 @@ describe('what the summary says a journey did', () => {
     'credits the name with its proven steps alone past an %s link',
     (rule) => {
       expect(said(joined(rule))).toBe(
-        'Claude Code requested 2 pages and made 1 MCP call. 3 more steps are inferred and may be someone else’s.',
+        'Claude Code requested 2 pages and made 1 MCP call. 3 more steps may be someone else’s.',
       );
       expect(said(joined('session'))).toBe(
         'Claude Code requested 3 pages and made 3 MCP calls.',
@@ -78,6 +78,14 @@ describe('what the summary says a journey did', () => {
     const detail = joined('inferred');
     for (const step of detail.steps) step.context.placement = 'ambiguous';
     expect(said(detail)).toContain('requested 2 pages and made 1 MCP call.');
+  });
+
+  // Fails if someone says a step on the sign-in surface signed in: it may
+  // carry no account, under a heading that says "Possibly signed in".
+  it('says a sign-in step was reached, not that it signed in', () => {
+    const detail = joined('session');
+    for (const step of detail.steps) step.surface = 'auth';
+    expect(said(detail)).toBe('Claude Code reached sign-in.');
   });
 
   // Fails if someone calls steps inferred, or the name's, when the steps that

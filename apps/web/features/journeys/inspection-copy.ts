@@ -70,7 +70,8 @@ const NARRATIVE: Record<JourneySurface, (count: number) => string> = {
   a2a: (count) =>
     `sent ${counted(count, 'agent-to-agent message', 'agent-to-agent messages')}`,
   genai: (count) => `made ${counted(count, 'AI model call', 'AI model calls')}`,
-  auth: () => 'signed in',
+  // The step says nothing of whose account it was, or whether it worked.
+  auth: () => 'reached sign-in',
   payment: (count) => `took ${counted(count, 'payment step', 'payment steps')}`,
   custom: (count) => `sent ${counted(count, 'custom event', 'custom events')}`,
 };
@@ -82,7 +83,7 @@ export const inspectionCopy = {
     `${name} ${list.format(parts)}.`,
   // The steps the sentence before leaves out, where it names any.
   narrativeInferred: (count: number, named: boolean) =>
-    `${count.toLocaleString()}${named ? ' more' : ''} ${count === 1 ? 'step is' : 'steps are'} inferred and may be someone else’s.`,
+    `${count.toLocaleString()}${named ? ' more' : ''} ${count === 1 ? 'step' : 'steps'} may be someone else’s.`,
   narrativeUnread: (count: number) =>
     `${counted(count, 'step joins', 'steps join')} the journey through steps not read yet.`,
   narrativePart: (surface: JourneySurface, count: number) =>
