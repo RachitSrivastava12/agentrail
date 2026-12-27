@@ -5,6 +5,7 @@ import { withDatabaseErrorTranslation } from '../../../errors/database-error.js'
 import {
   JOURNEY_EVENTS_ARRIVED,
   JOURNEY_LINKING_CONTINUATION,
+  JOURNEY_LINKING_RECHECK,
   JourneyLinkRefusedError,
   journeyEventsArrivedSchema,
   journeyLinkingContinuationSchema,
@@ -31,6 +32,8 @@ const LINKING_BUDGET: LinkingBudget = { maxSteps: 32, maxWorkMs: 5 * 60_000 };
 // Keep shorter collection opt-in until incremental replay matches whole-window linking.
 export const DEFAULT_LINKING_ARRIVAL_WINDOW: TimeStr = '1m';
 const WORKSPACE_KEY = 'event.data.workspaceId';
+/** How long after a run its re-check starts: past the run's own end. */
+const RECHECK_DELAY_MS = 10_000;
 
 type StoredOutcome = Extract<LinkOutcome, { kind: 'linked' | 'skipped' }>;
 
@@ -74,6 +77,12 @@ function leftCalls(
  * repeated inside one step and attempts survive a restart. No refused window
  * keeps a workspace's calls pending. After a run stores anything, or the call
  * an attempt named turns out to be gone, the next starts from the normal size.
+ *
+ * A wake that arrives while an arrival run is live is skipped, and its call
+ * may have come after the ledger was last read. So every run that ends the
+ * work, a continuation too, asks for one re-check (`recheck.ts`), which wakes
+ * the workspace again if a call still waits. A run that hands over asks for
+ * none: its calls are a known backlog, and the chain's last run asks.
  *
  * Environment-scoped `concurrency` is shared by both triggers, with a global
  * admission cap, `capacity` (`RAW_LINK_CAPACITY`): how many workspaces link at
@@ -152,13 +161,12 @@ function createLinkingFunction(
       id: trigger.id,
       retries: 4,
       // Continuous arrivals could keep moving Inngest's debounce job even
-      // past its timeout. Admit one wake per window and at most one live
-      // arrival run per workspace. The ledger holds the work behind every wake.
+      // past its timeout. Admit at most one live arrival run per workspace,
+      // which its collection window also paces. The ledger holds the work
+      // behind every wake. No rate limit: Inngest charges it before the
+      // singleton skips, so a skipped wake would use up the next one's turn.
       ...(fromArrival
-        ? {
-            rateLimit: { key: WORKSPACE_KEY, limit: 1, period: arrivalWindow },
-            singleton: { key: WORKSPACE_KEY, mode: 'skip' },
-          }
+        ? { singleton: { key: WORKSPACE_KEY, mode: 'skip' } }
         : {}),
       // One active linking step per workspace and `capacity` steps across
       // the environment. The worker role's tasks are sized for 2,560 MiB per
@@ -181,9 +189,8 @@ function createLinkingFunction(
           { cause: parsed.error },
         );
       const { orgId, workspaceId } = parsed.data;
-      // Read after the window so a burst's last call is visible even if its
-      // wake was rate-limited. Continuations carry a saved attempt and run
-      // without an arrival delay.
+      // Read after the window so a burst's last call is visible even though
+      // its wake was skipped. Continuations run without an arrival delay.
       if (fromArrival) await step.sleep('collect-arrivals', arrivalWindow);
       // A run per stretch of pending calls, oldest first, each its own step,
       // until none is left behind a gap.
@@ -200,6 +207,17 @@ function createLinkingFunction(
               duePassEventOf(scope, new Date(dueAt)),
             );
         }
+        // The run's last step, and Inngest starts it at `ts`: a wake skipped
+        // between this send and the end of the run is covered too. No event
+        // id: a send whose answer was lost is made again after a backoff that
+        // can outlast the first re-check, and Inngest would drop the second
+        // though wakes were skipped in between. Asking twice is harmless.
+        if (outcome !== 'continued')
+          await step.sendEvent('recheck-linking', {
+            name: JOURNEY_LINKING_RECHECK,
+            ts: Date.now() + RECHECK_DELAY_MS,
+            data: { schemaVersion: 1, orgId, workspaceId },
+          });
         return { outcome, runs };
       };
       let attempt: LinkAttempt | undefined = parsed.data.attempt ?? undefined;

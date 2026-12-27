@@ -26,6 +26,14 @@ export type JourneyEventsArrived = z.infer<typeof journeyEventsArrivedSchema>;
 export const JOURNEY_LINKING_CONTINUATION =
   'journey-linking/continuation.requested';
 
+/**
+ * Asks whether a workspace still has a call to link, after a linking run
+ * that may have been live while the call's own wake was skipped.
+ */
+export const JOURNEY_LINKING_RECHECK = 'journey-linking/recheck.requested';
+
+export const journeyLinkingRecheckSchema = journeyEventsArrivedSchema;
+
 const linkAttemptSchema = z.discriminatedUnion('kind', [
   z
     .object({ kind: z.literal('whole'), maxCalls: z.number().int().positive() })
