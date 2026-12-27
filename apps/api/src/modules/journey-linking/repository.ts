@@ -194,31 +194,33 @@ export async function findLatestRunId(
 }
 
 /**
- * The workspace's remembered whole-window call cap after a refusal, or null
- * when none is stored and a run starts from the normal cap.
+ * The workspace's remembered whole-window call cap and last refusal time, or
+ * null when none is stored and a run starts from the normal cap.
  */
 export async function findWindowLimit(
   executor: DatabaseExecutor,
   scope: WorkspaceScope,
-): Promise<number | null> {
+): Promise<{ readonly maxCalls: number; readonly refusedAt: Date } | null> {
   const row = await executor
     .selectFrom('journey_linking_window_limits')
-    .select('max_calls')
+    .select(['max_calls', 'refused_at'])
     .where('org_id', '=', scope.orgId)
     .where('workspace_id', '=', scope.workspaceId)
     .executeTakeFirst();
-  return row?.max_calls ?? null;
+  return row === undefined
+    ? null
+    : { maxCalls: row.max_calls, refusedAt: row.refused_at };
 }
 
 /**
- * Remembers a smaller whole-window call cap after a refusal. Never raises an
- * already-smaller cap saved by another attempt.
+ * Remembers a smaller whole-window call cap and refusal time after a refusal.
+ * Never raises an already-smaller cap saved by another attempt.
  */
 export async function saveWindowLimit(
   executor: DatabaseExecutor,
   input: WorkspaceScope & {
     readonly maxCalls: number;
-    readonly updatedAt: Date;
+    readonly refusedAt: Date;
   },
 ): Promise<void> {
   await executor
@@ -227,12 +229,12 @@ export async function saveWindowLimit(
       org_id: input.orgId,
       workspace_id: input.workspaceId,
       max_calls: input.maxCalls,
-      updated_at: input.updatedAt,
+      refused_at: input.refusedAt,
     })
     .onConflict((conflict) =>
       conflict.columns(['org_id', 'workspace_id']).doUpdateSet({
         max_calls: sql<number>`least(journey_linking_window_limits.max_calls, excluded.max_calls)`,
-        updated_at: input.updatedAt,
+        refused_at: sql<Date>`greatest(journey_linking_window_limits.refused_at, excluded.refused_at)`,
       }),
     )
     .execute();
@@ -240,22 +242,19 @@ export async function saveWindowLimit(
 
 /**
  * Raises a remembered whole-window call cap after a full stored whole run,
- * only if the stored row still holds the cap that run read.
+ * only if the stored row still holds the cap that run read. Leaves
+ * `refused_at` untouched so subsequent full runs double without waiting again.
  */
 export async function raiseWindowLimit(
   executor: DatabaseExecutor,
   input: WorkspaceScope & {
     readonly expectedMaxCalls: number;
     readonly nextMaxCalls: number;
-    readonly updatedAt: Date;
   },
 ): Promise<void> {
   await executor
     .updateTable('journey_linking_window_limits')
-    .set({
-      max_calls: input.nextMaxCalls,
-      updated_at: input.updatedAt,
-    })
+    .set({ max_calls: input.nextMaxCalls })
     .where('org_id', '=', input.orgId)
     .where('workspace_id', '=', input.workspaceId)
     .where('max_calls', '=', input.expectedMaxCalls)

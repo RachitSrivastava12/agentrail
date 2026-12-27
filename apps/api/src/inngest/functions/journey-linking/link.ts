@@ -125,9 +125,9 @@ function finishedLogFields(
  * keeps a workspace's calls pending. A refused whole attempt with more than
  * one call remembers the halved size for the workspace; after a run stores
  * anything, or the call an attempt named turns out to be gone, the next step
- * asks with no size so the service starts from the remembered size (or the
- * normal size once full runs double it back or a `proofs-only`/`skip` run
- * clears it).
+ * asks with no size so the service starts from the remembered size (holding it
+ * for fifteen minutes after the last refusal before full runs double it back,
+ * or clearing it when a `proofs-only`/`skip` run resolves one bad call).
  *
  * A wake that arrives while an arrival run is live is skipped, and its call
  * may have come after the ledger was last read. So every run that ends the

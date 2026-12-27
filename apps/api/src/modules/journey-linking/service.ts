@@ -240,8 +240,9 @@ export interface JourneyLinkingService {
    * the next attempt, which the caller makes as a step of its own: half the
    * calls down to one, then that call by proofs alone, then skipped. A refused
    * whole attempt with more than one call remembers the halved size for the
-   * workspace; a full stored whole run doubles it back toward the normal size,
-   * and a stored `proofs-only` or `skip` run clears it.
+   * workspace; after holding it for fifteen minutes from the last refusal,
+   * each full stored whole run doubles it back toward the normal size, and a
+   * stored `proofs-only` or `skip` run clears it.
    */
   link(scope: WorkspaceScope, attempt?: LinkAttempt): Promise<LinkOutcome>;
   /**
@@ -324,6 +325,15 @@ export async function linkBesideRead<Linked, Read>(
 }
 
 const MINUTE_MS = 60_000;
+
+/**
+ * How long a remembered window size is held after the last refusal before a
+ * full stored whole run begins doubling it back up. A refusal costs at most
+ * five minutes, so retrying a larger window after fifteen minutes spends at
+ * most about a quarter of the time on probes while still recovering quickly
+ * once a temporary limit passes.
+ */
+const WINDOW_LIMIT_HOLD_MS = 15 * MINUTE_MS;
 
 /**
  * Events one run holds at most, new and reopened together with the signed-in
@@ -1255,55 +1265,60 @@ export function createJourneyLinkingService(deps: {
     }
   }
 
+  type SavedWindowLimit = NonNullable<
+    Awaited<ReturnType<typeof findWindowLimit>>
+  >;
+
   async function resolveAttempt(
     tx: Executor,
     scope: WorkspaceScope,
     attempt: ReadAttempt | undefined,
   ): Promise<{
     readonly resolvedAttempt: ReadAttempt;
-    readonly savedMaxCalls: number | null;
+    readonly savedLimit: SavedWindowLimit | null;
   }> {
     if (attempt?.kind === 'proofs-only')
-      return { resolvedAttempt: attempt, savedMaxCalls: null };
-    const savedMaxCalls = await findWindowLimit(tx, scope);
+      return { resolvedAttempt: attempt, savedLimit: null };
+    const savedLimit = await findWindowLimit(tx, scope);
     const resolvedAttempt: ReadAttempt = attempt ?? {
       kind: 'whole',
       maxCalls:
-        savedMaxCalls === null
+        savedLimit === null
           ? maxCallsPerRun
-          : Math.min(savedMaxCalls, maxCallsPerRun),
+          : Math.min(savedLimit.maxCalls, maxCallsPerRun),
     };
-    return { resolvedAttempt, savedMaxCalls };
+    return { resolvedAttempt, savedLimit };
   }
 
   async function advanceWindowLimitAfterLink(
     scope: WorkspaceScope,
     resolvedAttempt: ReadAttempt,
-    savedMaxCalls: number | null,
+    savedLimit: SavedWindowLimit | null,
     linkedCalls: number,
   ): Promise<void> {
     if (resolvedAttempt.kind === 'proofs-only') {
       await updateWindowLimit('clear', () => deleteWindowLimit(db, scope));
       return;
     }
-    if (savedMaxCalls === null) return;
-    const effectiveSaved = Math.min(savedMaxCalls, maxCallsPerRun);
+    if (savedLimit === null) return;
+    const effectiveSaved = Math.min(savedLimit.maxCalls, maxCallsPerRun);
     if (linkedCalls < effectiveSaved) return;
+    if (now().getTime() - savedLimit.refusedAt.getTime() < WINDOW_LIMIT_HOLD_MS)
+      return;
     const doubled = effectiveSaved * 2;
     if (doubled >= maxCallsPerRun)
       await updateWindowLimit('clear', () =>
         deleteWindowLimit(db, {
           ...scope,
-          expectedMaxCalls: savedMaxCalls,
+          expectedMaxCalls: savedLimit.maxCalls,
         }),
       );
     else
       await updateWindowLimit('update', () =>
         raiseWindowLimit(db, {
           ...scope,
-          expectedMaxCalls: savedMaxCalls,
+          expectedMaxCalls: savedLimit.maxCalls,
           nextMaxCalls: doubled,
-          updatedAt: now(),
         }),
       );
   }
@@ -1329,7 +1344,7 @@ export function createJourneyLinkingService(deps: {
       sequential: true,
     });
     const latestRunId = await findLatestRunId(tx, scope);
-    const { resolvedAttempt, savedMaxCalls } = await resolveAttempt(
+    const { resolvedAttempt, savedLimit } = await resolveAttempt(
       tx,
       scope,
       attempt,
@@ -1368,7 +1383,7 @@ export function createJourneyLinkingService(deps: {
       ...stretch,
       ...finished,
       resolvedAttempt,
-      savedMaxCalls,
+      savedLimit,
       mode,
       bound,
       pgSnapshot,
@@ -1627,7 +1642,7 @@ export function createJourneyLinkingService(deps: {
               saveWindowLimit(db, {
                 ...scope,
                 maxCalls: halved,
-                updatedAt: now(),
+                refusedAt: now(),
               }),
             );
         }
@@ -1980,7 +1995,7 @@ export function createJourneyLinkingService(deps: {
       await advanceWindowLimitAfterLink(
         scope,
         read.resolvedAttempt,
-        read.savedMaxCalls,
+        read.savedLimit,
         read.callIds.length,
       );
       if (comparison !== undefined)

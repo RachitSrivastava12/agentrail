@@ -11,7 +11,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       org_id uuid not null,
       workspace_id uuid not null,
       max_calls integer not null,
-      updated_at timestamptz not null default transaction_timestamp(),
+      refused_at timestamptz not null default transaction_timestamp(),
       primary key (org_id, workspace_id),
       constraint journey_linking_window_limits_max_calls_check
         check (max_calls >= 1),
