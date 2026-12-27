@@ -176,7 +176,7 @@ export const journeysAlertsTools: readonly AgentTool[] = [
     name: 'journeys_get_steps',
     title: 'List journey steps',
     description:
-      'Returns one cursor-paged slice of ordered steps in a real-traffic journey: timestamp, surface, HTTP method/path/status, MCP method/tool, CLI command, client, link join reason and confidence.',
+      'Returns one cursor-paged slice of ordered steps in a real-traffic journey: timestamp, surface, HTTP method/path/status, MCP method/tool, CLI command, client, link join reason and confidence, which for an inferred step is the model’s own estimate, not a measured rate.',
     annotations: READ_ONLY,
     role: 'member',
     chat: false,
