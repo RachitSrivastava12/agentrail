@@ -145,6 +145,36 @@ export const journeyBehaviourSchema = z
   .strict();
 export type JourneyBehaviourView = z.infer<typeof journeyBehaviourSchema>;
 
+/**
+ * Who took the steps the journey's own name does not cover. That name is
+ * read from the steps proven to its anchor; the rest hang together in groups
+ * joined to it only by inference.
+ */
+export const journeyAttributionSchema = z
+  .object({
+    /**
+     * Each other group of proven steps that names an agent or a harness, by
+     * the group's first step: two groups can give one name.
+     */
+    otherAgents: z.array(
+      z
+        .object({
+          name: id,
+          basis: z.enum(JOURNEY_ACTOR_BASES),
+          /** Every step in the group. */
+          steps: count,
+        })
+        .strict(),
+    ),
+    /**
+     * `proven` where a step proven to its anchor was signed in, `inferred`
+     * where only steps joined by inference were; null where none was.
+     */
+    signedIn: z.enum(['proven', 'inferred']).nullable(),
+  })
+  .strict();
+export type JourneyAttribution = z.infer<typeof journeyAttributionSchema>;
+
 export const journeyStepContextSchema = z
   .object({
     isAnchor: z.boolean(),
@@ -234,6 +264,8 @@ export const journeyInspectionSchema = z
   .object({
     journey: journeySchema,
     behaviour: journeyBehaviourSchema.nullable(),
+    /** Only with `x-argus-journey-attribution`. */
+    attribution: journeyAttributionSchema.optional(),
     visualization: z
       .object({
         /** Changes when a run replaces the journey, and its step pages with it. */
