@@ -463,9 +463,7 @@ function JourneyHeading({
           <ActorMark actor={journey.actor} className="size-6" />
         </span>
         <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-xl font-semibold">
-            <ActorSummary inspection={view.inspection} />
-          </h1>
+          <ActorSummary inspection={view.inspection} />
           <OthersSeen inspection={view.inspection} />
           <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
             <span className="inline-flex min-w-0 items-center gap-1">

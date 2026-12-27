@@ -754,13 +754,26 @@ describe('journeys list', () => {
     });
     read = () =>
       Promise.resolve({
-        items: [row('guessed', 21, 0), row('held', 20, 1), row('proven', 0, 0)],
-        total: 3,
+        items: [
+          row('guessed', 21, 0),
+          row('held', 20, 1),
+          row('proven', 0, 0),
+          {
+            ...row('person', 21, 0),
+            actor: {
+              kind: 'person' as const,
+              name: null,
+              basis: 'verified' as const,
+              signedIn: true,
+            },
+          },
+        ],
+        total: 4,
         page: 1,
         pageSize: 25,
       });
     await show();
-    const [guessed, held, proven] = [
+    const [guessed, held, proven, person] = [
       ...container.querySelectorAll('tbody tr'),
     ].map((line) => ({
       who: line.querySelector('td')?.textContent,
@@ -771,6 +784,7 @@ describe('journeys list', () => {
     expect(held?.who).not.toContain(' of 26 steps');
     expect(held?.signIn).toBe(copy.surfaceLabel('auth'));
     expect(proven?.who).not.toContain(' of 26 steps');
+    expect(person?.who).toContain('on 5 of 26 steps');
     expect(proven?.signIn).toBe(copy.signedInOn('example.com'));
   });
 

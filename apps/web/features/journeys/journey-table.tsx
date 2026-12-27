@@ -30,7 +30,7 @@ import { aboutLabel, tooltips } from '../../copy/tooltips';
 import { journeysCopy as copy } from './copy';
 import { dateTime, placeOf, timeAgo } from './format';
 import { ActorMark, SurfaceGlyph } from './parts';
-import { actorName } from './present';
+import { actorName, isIdentified } from './present';
 
 const COLUMNS = 6;
 
@@ -172,7 +172,7 @@ function JourneyRow({
   // steps only where there is none.
   const everyStepProven = journey.inferred + journey.ambiguous === 0;
   const onSteps =
-    journey.actor.name !== null &&
+    isIdentified(journey.actor) &&
     journey.inferred > 0 &&
     journey.ambiguous === 0
       ? copy.onSteps(journey.verified, journey.steps)

@@ -66,16 +66,18 @@ export function JourneyInspector({
  * Whether a model placed the step, so its place is the model's guess: an
  * inferred link on its path, or an inferred placement that no nested call
  * made (a server's untraced call joined the request it ran inside, and no
- * model weighed it).
+ * model weighed it). Where the rest of its path is not read yet, a nested call
+ * may still be on it.
  */
 function modelPlaced(
   step: ObservedStep['step'],
-  links: readonly Pick<JourneyVisualLink, 'rule'>[],
+  path: ReturnType<typeof tracePlacement>,
 ): boolean {
   return (
-    links.some((link) => link.rule === 'inferred') ||
+    path.links.some((link) => link.rule === 'inferred') ||
     (step.context.placement === 'inferred' &&
-      !links.some((link) => link.rule === 'nested_call'))
+      !path.unread &&
+      !path.links.some((link) => link.rule === 'nested_call'))
   );
 }
 
@@ -154,7 +156,7 @@ function InspectedEvent({
             {copy.placementHint('ambiguous')}
           </p>
         ) : null}
-        {!step.diagnostic && modelPlaced(step, path.links) ? (
+        {!step.diagnostic && modelPlaced(step, path) ? (
           <p className="text-xs leading-5 font-medium">{copy.guess}</p>
         ) : null}
         {ambiguity ? (

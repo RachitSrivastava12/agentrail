@@ -425,14 +425,15 @@ const other = (name: string, steps: number, basis = 'declared' as const) => ({
   steps,
 });
 type Attributed = {
-  name?: string | null;
+  /** Who walked it where nothing names them; Claude Code otherwise. */
+  unnamed?: 'person' | 'unknown';
   signedIn?: boolean;
   attribution?: JourneyInspection['attribution'];
 };
 
 // The heading and the map's line of a 26-step journey, as the API answers a
 // page that asks who took its steps, or an API from before it could say.
-async function headingOf({ name, signedIn, attribution }: Attributed) {
+async function headingOf({ unnamed, signedIn, attribution }: Attributed) {
   const journey = inspectionFixture(26);
   answer = (path) =>
     path.endsWith('/inspection')
@@ -442,9 +443,13 @@ async function headingOf({ name, signedIn, attribution }: Attributed) {
             ...journey.journey,
             actor: {
               ...journey.journey.actor,
-              ...(name === null
-                ? { kind: 'unknown', name: null, basis: null }
-                : {}),
+              ...(unnamed === undefined
+                ? {}
+                : {
+                    kind: unnamed,
+                    name: null,
+                    basis: unnamed === 'person' ? 'verified' : null,
+                  }),
               signedIn: signedIn ?? false,
             },
           },
@@ -517,9 +522,27 @@ it.each([
   },
 );
 
+// Fails if someone counts steps only under a name: a person is never named, and
+// the account used on five steps says nothing of the guessed ones.
+it('says how many steps a person covers', async () => {
+  const { heading, trace } = await headingOf({
+    unnamed: 'person',
+    signedIn: true,
+    attribution: {
+      steps: 5,
+      otherAgents: [other('Codex', 3)],
+      signedIn: 'proven',
+    },
+  });
+  expect(heading).toContain(journeysCopy.actor('person'));
+  expect(heading).toContain(FIVE_OF_TWENTY_SIX);
+  expect(heading).toContain('Also seen on inferred steps: Codex, on 3 steps');
+  expect(trace).toContain(FIVE_OF_TWENTY_SIX);
+});
+
 it('names who was seen on the inferred steps of a journey with no name', async () => {
   const { heading } = await headingOf({
-    name: null,
+    unnamed: 'unknown',
     attribution: {
       steps: 5,
       otherAgents: [other('Codex', 3)],

@@ -29,7 +29,7 @@ import { HostName, ModelMark } from '../../components/named-logo';
 import { aboutLabel } from '../../copy/tooltips';
 import { journeysCopy as copy } from './copy';
 import { inspectionCopy } from './inspection-copy';
-import { actorName, namedSteps, othersSeen } from './present';
+import { actorName, isIdentified, namedSteps, othersSeen } from './present';
 
 // DB-IP's free database is licensed on condition that it is credited, with a
 // link, wherever a location it gave is shown.
@@ -107,9 +107,9 @@ export function SurfaceGlyph({
   );
 }
 
-// Who walked a journey: the agent's or program's own name where it gave one,
-// what that makes it beneath, with how many steps the name covers and whether a
-// person's account was used, and how that is known.
+// The page's heading, who walked a journey: the agent's or program's own name
+// where it gave one, and how that is known; beneath, what that makes it, with
+// how many steps the name covers and whether a person's account was used.
 export function ActorSummary({
   inspection,
 }: {
@@ -133,13 +133,13 @@ export function ActorSummary({
     ...(maybeSignedIn ? [copy.maybeSignedIn] : []),
   ];
   return (
-    <span className="flex min-w-0 flex-col gap-0.5">
-      <span className="flex flex-wrap items-center gap-1.5">
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <h1 className="flex flex-wrap items-center gap-1.5 text-xl">
         <span className="truncate font-medium">{name}</span>
         {actor.basis ? <BasisBadge basis={actor.basis} /> : null}
-      </span>
+      </h1>
       {beneath.length > 0 ? (
-        <span className="inline-flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+        <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
           {beneath.map((part, index) => (
             <span key={part} className="inline-flex items-center gap-x-1.5">
               {index > 0 ? <MetaSeparator /> : null}
@@ -151,9 +151,9 @@ export function ActorSummary({
               ) : null}
             </span>
           ))}
-        </span>
+        </p>
       ) : null}
-    </span>
+    </div>
   );
 }
 
@@ -166,6 +166,7 @@ export function OthersSeen({
 }: {
   inspection: Pick<JourneyInspection, 'journey' | 'attribution'>;
 }) {
+  const { actor, harness } = inspection.journey;
   const others = othersSeen(inspection);
   if (others.length === 0) return null;
   const shown = others
@@ -176,7 +177,7 @@ export function OthersSeen({
   const more = others.length - shown.length;
   return (
     <p className="text-xs break-words text-muted-foreground">
-      {inspectionCopy.alsoSeen(inspection.journey.actor.name !== null)}{' '}
+      {inspectionCopy.alsoSeen(isIdentified(actor) || harness !== null)}{' '}
       <span className="text-foreground">
         {[
           ...shown,

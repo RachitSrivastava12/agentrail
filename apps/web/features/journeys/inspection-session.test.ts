@@ -243,6 +243,23 @@ it('does not call a step a nested call placed a guess', () => {
   expect(aside).toContain(copy.rule('nested_call'));
 });
 
+// Fails if someone calls a step a guess from timing and fingerprint before the
+// steps that place it are read: a nested call may be what placed it.
+it('does not call a step a guess while what placed it is unread', () => {
+  window.history.replaceState(null, '', '/journeys/test?event=event-1');
+  const incoming = inspectionFixture();
+  const link = incoming.visualization.links[0];
+  if (!link) throw new Error('Fixture needs a joined step');
+  link.rule = 'session';
+  link.estimate = null;
+  link.from = 'event-unread';
+  incoming.visualization.links = [link];
+  act(() => root.render(session(incoming)));
+  const aside = container.querySelector('aside')?.textContent ?? '';
+  expect(aside).toContain(copy.rule('session'));
+  expect(aside).not.toContain(copy.guess);
+});
+
 it('identifies ambiguous individual events and mixed groups in the graph', () => {
   const incoming = inspectionFixture();
   const anchor = incoming.steps[0];

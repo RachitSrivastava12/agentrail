@@ -13,16 +13,22 @@ export function actorName(actor: JourneyActor) {
   );
 }
 
-// How many steps the journey's name covers, where not all: only those proven
-// to its anchor. Nothing where it has no name, or where an API from before the
-// attribution did not say.
+// Whether a journey says who walked it: by name, or as a person, an agent or a
+// crawler no one named.
+export function isIdentified(actor: JourneyActor) {
+  return actor.name !== null || actor.kind !== 'unknown';
+}
+
+// How many steps who walked it covers, where not all: only those proven to the
+// journey's anchor. Nothing where no one is identified, or where an API from
+// before the attribution did not say.
 export function namedSteps({
   journey,
   attribution,
 }: Pick<JourneyInspection, 'journey' | 'attribution'>): string | null {
   if (
     attribution === undefined ||
-    journey.actor.name === null ||
+    !isIdentified(journey.actor) ||
     attribution.steps === journey.steps
   )
     return null;
