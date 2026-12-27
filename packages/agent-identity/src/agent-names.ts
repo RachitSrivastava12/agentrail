@@ -46,8 +46,15 @@ function spellingOf(written: string): Spelling {
   return { words: name.split(' '), versioned };
 }
 
-const BY_USER_AGENT = KNOWN_AGENTS.flatMap((agent) =>
-  agent.userAgent.map((written) => ({ agent, spelling: spellingOf(written) })),
+/** The list's spellings under their first word, in the list's order. */
+const BY_FIRST_WORD = Map.groupBy(
+  KNOWN_AGENTS.flatMap((agent) =>
+    agent.userAgent.map((written) => ({
+      agent,
+      spelling: spellingOf(written),
+    })),
+  ),
+  ({ spelling }) => spelling.words[0],
 );
 
 const BY_CLIENT = new Map(
@@ -96,8 +103,8 @@ export function agentOfUserAgent(
 ): Named | null {
   const tokens = productTokensOf(userAgent);
   let best: Named | null = null;
-  for (let index = 0; index < tokens.length; index += 1)
-    for (const { agent, spelling } of BY_USER_AGENT) {
+  for (const [index, { name }] of tokens.entries())
+    for (const { agent, spelling } of BY_FIRST_WORD.get(name) ?? []) {
       if (kinds !== undefined && !kinds.includes(agent.type)) continue;
       const found = matchAt(tokens, index, spelling);
       if (
