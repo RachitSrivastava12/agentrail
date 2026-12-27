@@ -1442,11 +1442,18 @@ export function createJourneyLinkingService(deps: {
     };
   }
 
+  /**
+   * Moves the remembered size on after a stored run. A whole run that held no
+   * event, as where every step was a dropped crawler's, shows nothing of how
+   * many calls a link can take, so it leaves the size as it was. One that held
+   * any counts all its calls: which call brought a dropped step is not known,
+   * and a site crawled all day would never leave a small size otherwise.
+   */
   async function advanceWindowLimitAfterLink(
     scope: WorkspaceScope,
     resolvedAttempt: ReadAttempt,
     savedLimit: SavedWindowLimit | null,
-    linkedCalls: number,
+    linked: { readonly calls: number; readonly events: number },
   ): Promise<void> {
     if (resolvedAttempt.kind === 'proofs-only') {
       await updateWindowLimit('clear', () =>
@@ -1459,7 +1466,7 @@ export function createJourneyLinkingService(deps: {
     }
     if (savedLimit === null) return;
     const effectiveSaved = Math.min(savedLimit.maxCalls, maxCallsPerRun);
-    if (linkedCalls < effectiveSaved) return;
+    if (linked.events === 0 || linked.calls < effectiveSaved) return;
     if (now().getTime() < savedLimit.holdUntil.getTime()) return;
     const doubled = effectiveSaved * 2;
     if (doubled >= maxCallsPerRun)
@@ -2167,7 +2174,7 @@ export function createJourneyLinkingService(deps: {
         scope,
         read.resolvedAttempt,
         read.savedLimit,
-        read.callIds.length,
+        { calls: read.callIds.length, events: baseEvents.length },
       );
       if (comparison !== undefined)
         deps.observeRawInputComparison?.(comparison, linked.runId, failure);

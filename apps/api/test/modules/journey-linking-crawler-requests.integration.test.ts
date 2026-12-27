@@ -242,6 +242,7 @@ async function workspaceIn(
       options: {
         readonly crawlerTraces?: RawEventStore['crawlerTraces'];
         readonly telemetrySpansPerRun?: number;
+        readonly maxCallsPerRun?: number;
       } = {},
     ) {
       return createJourneyLinkingService({
@@ -274,6 +275,27 @@ async function workspaceIn(
         .limit(1)
         .executeTakeFirstOrThrow();
       return run.telemetry;
+    },
+    /** Remembers this window size, held no longer, as an earlier refusal leaves it. */
+    async rememberSize(maxCalls: number) {
+      await core.db
+        .insertInto('journey_linking_window_limits')
+        .values({
+          org_id: scope.orgId,
+          workspace_id: scope.workspaceId,
+          max_calls: maxCalls,
+          hold_until: new Date(NOW.getTime() - 1),
+        })
+        .execute();
+    },
+    async rememberedSize() {
+      const row = await core.db
+        .selectFrom('journey_linking_window_limits')
+        .select('max_calls')
+        .where('org_id', '=', scope.orgId)
+        .where('workspace_id', '=', scope.workspaceId)
+        .executeTakeFirst();
+      return row?.max_calls ?? null;
     },
     /** The calls, and the traces of telemetry, no run has linked. */
     async pending() {
@@ -451,19 +473,47 @@ describe("a crawler's request, once its edge step is dropped", () => {
     });
   });
 
+  // Fails if a run that linked nothing raises the size a refusal left, though
+  // it shows nothing of how many calls a run can link: each such run would
+  // double it until real calls meet a size nothing has linked. Fails too if a
+  // crawler's call beside a real one keeps the size down, as it would for good
+  // where a crawler is in every window.
+  it("does not raise the remembered window size for a crawler's calls alone", async () => {
+    await withCore(async (core) => {
+      const workspace = await workspaceIn(core, 'clickhouse');
+      await workspace.rememberSize(2);
+      await workspace.send([appStep('visit', crawled, CRAWLER)]);
+      await workspace.send([appStep('helper', crawled, 'node')]);
+      expect(
+        await workspace.link(undefined, { maxCallsPerRun: 8 }),
+      ).toMatchObject({ kind: 'linked', maxCalls: 2, newEvents: 0 });
+      expect(await workspace.pending()).toMatchObject({ calls: [] });
+      expect(await workspace.rememberedSize()).toBe(2);
+      await workspace.send([appStep('returns', crawled, CRAWLER)]);
+      await workspace.send([appStep('behind-proxy', proxied, 'node')]);
+      expect(
+        await workspace.link(undefined, { maxCallsPerRun: 8 }),
+      ).toMatchObject({ kind: 'linked', maxCalls: 2, newEvents: 1 });
+      expect(await workspace.rememberedSize()).toBe(4);
+    });
+  });
+
   // Fails if a call that brought nothing but a crawler's request is refused
   // by a run on proofs alone as one that brought only frames, and so skipped
-  // and reported as lost.
+  // and reported as lost; or if its run, which settles the one call a refusal
+  // came down to, leaves the smallest size behind.
   it("links a call of nothing but a crawler's request on proofs alone", async () => {
     await withCore(async (core) => {
       const workspace = await workspaceIn(core, 'clickhouse');
       const visit = appStep('visit', crawled, CRAWLER);
       await workspace.sendOtlp([visit], [spanOf(visit)]);
+      await workspace.rememberSize(16);
       const [callId] = (await workspace.pending()).calls;
       expect(
         await workspace.link({ kind: 'proofs-only', callId: callId! }),
       ).toMatchObject({ kind: 'linked', newEvents: 0 });
       expect(await workspace.pending()).toEqual({ calls: [], traces: [] });
+      expect(await workspace.rememberedSize()).toBe(null);
     });
   });
 
