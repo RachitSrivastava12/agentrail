@@ -1,9 +1,10 @@
 import type { JourneyStep } from '@agentrail/contracts';
-import { NESTED_CALL } from '@agentrail/capture-schema';
+import { NESTED_CALL, type LinkageEvent } from '@agentrail/capture-schema';
 import { describe, expect, it } from 'vitest';
 import { presentJourneySteps } from '../../src/modules/journey-linking/journeys-presentation.js';
 import { stepsForReader } from '../../src/modules/journey-linking/journeys-reader.js';
 import type { LinkedJourneyDetail } from '../../src/modules/journey-linking/output.js';
+import { attributionOf } from '../../src/modules/journey-linking/summary.js';
 import { baseEvent } from '../support/journey-paired-fixture.js';
 
 function example() {
@@ -186,3 +187,111 @@ function nestedCallPage() {
     detail: { ...input.detail, links: [nested, ...rest] },
   });
 }
+
+type StoredLink = LinkedJourneyDetail['links'][number];
+
+const storedLink = (from: string, to: string) => ({
+  id: `${from}>${to}`,
+  from,
+  to,
+  causal: false,
+  identifier: 'example',
+  checks: [],
+  reason: null,
+  lane: null,
+});
+const proof = (
+  from: string,
+  to: string,
+  status: StoredLink['status'] = 'active',
+): StoredLink => ({
+  ...storedLink(from, to),
+  rule: 'session',
+  status,
+  p: null,
+  evidence: null,
+});
+const guess = (from: string, to: string): StoredLink => ({
+  ...storedLink(from, to),
+  rule: 'inferred',
+  status: 'active',
+  p: 0.9,
+  evidence: [],
+});
+
+/**
+ * A Claude Code journey (`claude-1`, its anchor, and `claude-2`) a guess
+ * joined a Codex session to (`codex-1`, `codex-2`), and another guess a step
+ * nothing names (`page`).
+ */
+function guessedInto(signedInAt?: string) {
+  const agents = {
+    'claude-1': 'claude-code/2.0.0',
+    'claude-2': 'claude-code/2.0.0',
+    'codex-1': 'codex-mcp-client/0.166.0',
+    'codex-2': 'codex-mcp-client/0.166.0',
+    page: baseEvent.actor.userAgent,
+  };
+  const events = Object.entries(agents).map(
+    ([id, userAgent]): LinkageEvent => ({
+      ...baseEvent,
+      id,
+      actor: { ...baseEvent.actor, userAgent },
+      principal:
+        id === signedInAt
+          ? { kind: 'user', id: 'person', actingUserId: null, client: null }
+          : null,
+    }),
+  );
+  const via: Record<string, string> = {
+    'claude-2': 'claude-1>claude-2',
+    'codex-1': 'claude-2>codex-1',
+    'codex-2': 'codex-1>codex-2',
+    page: 'codex-2>page',
+  };
+  const detail: LinkedJourneyDetail = {
+    journey: {
+      id: 'j',
+      anchor: { eventId: 'claude-1', basis: 'earliest' },
+      events: events.map(({ id }) => ({
+        eventId: id,
+        state: id.startsWith('claude') ? 'proven' : 'inferred',
+        p: 1,
+        via: via[id] ?? null,
+      })),
+      order: { layers: [events.map(({ id }) => id)], edges: [] },
+    },
+    links: [
+      proof('claude-1', 'claude-2'),
+      proof('claude-1', 'codex-2', 'downgraded'),
+      guess('claude-2', 'codex-1'),
+      proof('codex-1', 'codex-2'),
+      guess('codex-2', 'page'),
+    ],
+    ambiguities: [],
+    clockOffsets: [],
+  };
+  return attributionOf(
+    detail,
+    new Map(events.map((event) => [event.id, event])),
+    signedInAt !== undefined,
+  );
+}
+
+describe('who took the steps a journey’s own name does not cover', () => {
+  // Fails if someone names a journey's groups from the whole journey, joins
+  // two groups on a guess or a link that failed its bound (either would make
+  // Codex's steps Claude Code's), or counts the guessed page as Codex's.
+  it('names a guessed agent on its own, with only the steps proven to be its', () => {
+    expect(guessedInto().otherAgents).toEqual([
+      { name: 'Codex', basis: 'declared', steps: 2 },
+    ]);
+  });
+
+  // Fails if someone reads a sign-in from every step the journey holds: one
+  // only a guessed step carries would read as proven.
+  it('tells a sign-in on a proven step from one only a guess joined', () => {
+    expect(guessedInto('claude-2').signedIn).toBe('proven');
+    expect(guessedInto('page').signedIn).toBe('inferred');
+  });
+});

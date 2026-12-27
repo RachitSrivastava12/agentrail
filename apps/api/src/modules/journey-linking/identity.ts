@@ -1,5 +1,6 @@
 import type {
   JourneyActor,
+  JourneyActorBasis,
   JourneyHarnessState,
   JourneyBehaviourView,
   JourneyOperatorVia,
@@ -417,6 +418,18 @@ export function identityOf(
     model: modelOf(steps, read),
     wireReading: read.wire,
   };
+}
+
+/** The harness an identity names, else its agent; null where it names neither. */
+export function namedAgentOf({
+  actor,
+  harness,
+}: JourneyIdentity): { name: string; basis: JourneyActorBasis } | null {
+  if (harness?.state === 'named' && harness.name !== null)
+    return { name: harness.name, basis: harness.basis };
+  return actor.kind === 'agent' && actor.name !== null && actor.basis !== null
+    ? { name: actor.name, basis: actor.basis }
+    : null;
 }
 
 /** The harness the journeys list shows: the one the page shows, or none. */
