@@ -100,7 +100,7 @@ it('stamps a listed crawler that returned a code, and keeps a client no list nam
 });
 
 // Fails if someone reads Meta's bare string as its crawler again, though its
-// assistant's fetches send it too, reads the whole of it as a token (its long
+// assistant's fetches send it too, or in another case or beside a space, reads the whole of it as a token (its long
 // form is only ever the crawler's), or names who it was: an agent, a crawler,
 // or the person whose account it was used with.
 it("keeps Meta's bare fetch, and says no more than that it is Meta's", () => {
@@ -111,6 +111,7 @@ it("keeps Meta's bare fetch, and says no more than that it is Meta's", () => {
   });
   const bare = from('meta-webindexer/1.1');
   expect(rawCrawlerOf(bare)).toBe('');
+  expect(rawCrawlerOf(from(' Meta-WebIndexer/1.1 '))).toBe('');
   const unsure = {
     kind: 'unknown',
     name: 'Meta fetch (indexer or assistant)',
@@ -956,6 +957,25 @@ describe('a crawler the list does not name', () => {
       'Mozilla/5.0 (compatible; ExampleAgentBot/1.0; +https://example.com)',
       'ExampleAgentBot',
     ],
+    // Nor does a name act for someone that is the header's own, or holds a
+    // crawler's word, or ends in the letters of user by chance.
+    ['CustomUserAgent/1.0 (+https://example.com)', 'CustomUserAgent'],
+    ['SiteAuditAgent/1.0 (+https://example.com)', 'SiteAuditAgent'],
+    [
+      'Mozilla/5.0 (compatible; CrawlerAgent/1.0; +https://example.com)',
+      'CrawlerAgent',
+    ],
+    [
+      'Mozilla/5.0 (compatible; ExampleSurveyAgent/1.0; +info@example.com)',
+      'ExampleSurveyAgent',
+    ],
+    ['PagePeruser/1.0 (+https://example.com)', 'PagePeruser'],
+    // The version after a space, which is not the name of an old browser.
+    [
+      'Mozilla/5.0 (compatible; ExampleBot 1.0; +https://example.com)',
+      'ExampleBot',
+    ],
+    ['Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1; ExampleBot)', null],
     // No contact URL: its first product token calls itself a crawler.
     ['ExampleSpider/2.1', 'ExampleSpider'],
     // A browser's shape with no clean name of its own.
@@ -1031,6 +1051,8 @@ describe('a crawler the list does not name', () => {
     'Mozilla/5.0 (compatible; ExampleAgent/2.1; +https://example.com/agent)',
     'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Example-User/1.0; +https://example.com/bot)',
     'Mozilla/5.0 (compatible; ExampleAssistant/1.0; +https://example.com)',
+    'Mozilla/5.0 (compatible; ExampleAgent 1.0; +https://example.com/agent)',
+    'ExampleCheckoutAgent/1.0 (+https://example.com)',
   ])('is never one that says it acts for someone: %s', (userAgent) => {
     expect(actorOf([step({ userAgent })])).toEqual({
       kind: 'unknown',
