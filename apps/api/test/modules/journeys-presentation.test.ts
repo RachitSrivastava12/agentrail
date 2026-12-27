@@ -221,11 +221,19 @@ const guess = (from: string, to: string): StoredLink => ({
 
 /**
  * A Claude Code journey (`claude-1`, its anchor, and `claude-2`) a guess
- * joined a Codex session to (`codex-1`, `codex-2`), and further guesses a step
- * nothing names (`page`) and a Codex step of its own (`codex-3`). The steps
- * in `held` could also belong to another journey.
+ * joined a Codex session to (`codex-1`, `codex-2`), and further guesses a step nothing names (`page`) and a
+ * Codex step of its own (`codex-3`). The steps in `held` could also belong to
+ * another journey; `actors` replaces what steps say of who took them.
  */
-function guessedInto(signedInAt?: string, held: readonly string[] = []) {
+function guessedInto({
+  signedInAt,
+  held = [],
+  actors = {},
+}: {
+  signedInAt?: string;
+  held?: readonly string[];
+  actors?: Readonly<Record<string, Partial<LinkageEvent['actor']>>>;
+} = {}) {
   const agents = {
     'claude-1': 'claude-code/2.0.0',
     'claude-2': 'claude-code/2.0.0',
@@ -238,7 +246,7 @@ function guessedInto(signedInAt?: string, held: readonly string[] = []) {
     ([id, userAgent]): LinkageEvent => ({
       ...baseEvent,
       id,
-      actor: { ...baseEvent.actor, userAgent },
+      actor: { ...baseEvent.actor, userAgent, ...actors[id] },
       principal:
         id === signedInAt
           ? { kind: 'user', id: 'person', actingUserId: null, client: null }
@@ -297,17 +305,31 @@ describe('who took the steps a journey’s own name does not cover', () => {
     ]);
   });
 
+  // Fails if someone names a group by its first step's word where its steps
+  // name two harnesses.
+  it.each([
+    [
+      'two harnesses in one group',
+      { 'codex-2': { userAgent: 'claude-code/2.0.0' } },
+      1,
+    ],
+  ])('names nobody for %s', (_, actors, steps) => {
+    expect(guessedInto({ actors }).otherAgents).toEqual([
+      { name: 'Codex', basis: 'declared', steps },
+    ]);
+  });
+
   // Fails if someone counts the steps the name covers by their `proven` state:
   // a held step reads ambiguous though a proof joins it to the anchor.
   it('counts a held step under the name a proof joins it to', () => {
     expect(guessedInto().steps).toBe(2);
-    expect(guessedInto(undefined, ['claude-1', 'claude-2']).steps).toBe(2);
+    expect(guessedInto({ held: ['claude-1', 'claude-2'] }).steps).toBe(2);
   });
 
   // Fails if someone reads a sign-in from every step the journey holds: one
   // only a guessed step carries would read as proven.
   it('tells a sign-in on a proven step from one only a guess joined', () => {
-    expect(guessedInto('claude-2').signedIn).toBe('proven');
-    expect(guessedInto('page').signedIn).toBe('inferred');
+    expect(guessedInto({ signedInAt: 'claude-2' }).signedIn).toBe('proven');
+    expect(guessedInto({ signedInAt: 'page' }).signedIn).toBe('inferred');
   });
 });

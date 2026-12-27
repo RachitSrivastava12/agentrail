@@ -420,16 +420,17 @@ export function identityOf(
   };
 }
 
-/** The harness an identity names, else its agent; null where it names neither. */
+/**
+ * The harness an identity names, else its agent; null where it names neither.
+ * Two harnesses (mixed or in conflict) name nobody.
+ */
 export function namedAgentOf({
   actor,
   harness,
 }: JourneyIdentity): { name: string; basis: JourneyActorBasis } | null {
-  if (harness?.state === 'named' && harness.name !== null)
-    return { name: harness.name, basis: harness.basis };
-  return actor.kind === 'agent' && actor.name !== null && actor.basis !== null
-    ? { name: actor.name, basis: actor.basis }
-    : null;
+  if (harness === null && actor.kind !== 'agent') return null;
+  const { name, basis } = harness ?? actor;
+  return name === null || basis === null ? null : { name, basis };
 }
 
 /** The harness the journeys list shows: the one the page shows, or none. */
