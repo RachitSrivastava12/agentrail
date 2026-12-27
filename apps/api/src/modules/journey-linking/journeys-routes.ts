@@ -117,14 +117,15 @@ export const journeysRoutes: FastifyPluginAsync<JourneysRoutesOptions> = (
     },
     async (request) =>
       inspectionForReader(
-        await journeys.inspect(organizationContextOf(request), request.params),
+        await journeys.inspect(organizationContextOf(request), request.params, {
+          attribution: request.headers[JOURNEY_ATTRIBUTION_HEADER] === 'true',
+        }),
         {
           diagnostics: request.headers[JOURNEY_DIAGNOSTICS_HEADER] === 'true',
           identity: request.headers[JOURNEY_IDENTITY_HEADER] === 'true',
           wire: request.headers[JOURNEY_WIRE_HEADER] === 'true',
           wireReading: request.headers[JOURNEY_WIRE_READING_HEADER] === 'true',
           crawler: request.headers[JOURNEY_CRAWLER_HEADER] === 'true',
-          attribution: request.headers[JOURNEY_ATTRIBUTION_HEADER] === 'true',
         },
       ),
   );

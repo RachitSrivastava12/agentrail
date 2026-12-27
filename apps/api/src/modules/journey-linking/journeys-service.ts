@@ -109,9 +109,14 @@ export interface JourneysService {
     scope: { readonly orgId: string; readonly workspaceId: string },
     query: JourneyFilterQuery,
   ): Promise<NonNullable<JourneySummaryResponse['crawlerVisits']>>;
+  /**
+   * With `attribution`, also who took its guessed steps, which reads the
+   * whole of a journey that has any: only for a caller that shows it.
+   */
   inspect(
     context: OrganizationAccessContext,
     params: JourneyParams,
+    asked?: { readonly attribution: boolean },
   ): Promise<JourneyInspectionRead>;
   steps(
     context: OrganizationAccessContext,
@@ -691,7 +696,7 @@ export function createJourneysService(deps: {
       return listForScope({ orgId: workspace.orgId, workspaceId }, query);
     },
 
-    async inspect(context, params) {
+    async inspect(context, params, asked = { attribution: false }) {
       const workspace = await accessContext.requireWorkspace(
         db,
         context,
@@ -719,9 +724,9 @@ export function createJourneysService(deps: {
             facts,
             // Every step proven to the anchor leaves no other group to name.
             detail:
-              found.inferred + found.ambiguous === 0
-                ? null
-                : await readStore.findJourneyDetail(tx, scope, found.id),
+              asked.attribution && found.inferred + found.ambiguous > 0
+                ? await readStore.findJourneyDetail(tx, scope, found.id)
+                : null,
             journeys: await describe(scope, [found], raw),
           };
         },
@@ -756,15 +761,19 @@ export function createJourneysService(deps: {
                   ? undefined
                   : storedIdentitySchema.parse(facts.identity),
               ),
-        attribution: await attributionFor(
-          scope,
-          row,
-          detail,
-          rawStoreFor(mode, db, {
-            reader: deps.rawReader,
-            sequential: includesRecentJourney([row]),
-          }),
-        ),
+        ...(asked.attribution
+          ? {
+              attribution: await attributionFor(
+                scope,
+                row,
+                detail,
+                rawStoreFor(mode, db, {
+                  reader: deps.rawReader,
+                  sequential: includesRecentJourney([row]),
+                }),
+              ),
+            }
+          : {}),
         visualization: {
           representation: representationOf(row),
           // Its run's end; once retention has deleted the run, the journey's

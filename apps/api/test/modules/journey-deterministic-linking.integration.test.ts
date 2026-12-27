@@ -19,6 +19,7 @@ import { storedSecret } from '../../src/modules/journey-ingest/service.js';
 import { journeysRoutes } from '../../src/modules/journey-linking/journeys-routes.js';
 import { createJourneysService } from '../../src/modules/journey-linking/journeys-service.js';
 import { linkedJourneyDetailSchema } from '../../src/modules/journey-linking/output.js';
+import { createJourneyReadStore } from '../../src/modules/journey-linking/read-store.js';
 import { createJourneyLinkingService } from '../../src/modules/journey-linking/service.js';
 import type { LinkingEngine } from '../../src/ports/linking-engine.js';
 import { insertActiveOrganizationGraph } from '../support/auth-tenancy-builders.js';
@@ -358,8 +359,9 @@ describe('the linking job on Core’s journey linker', () => {
   });
 
   // Fails if someone stops reading a guessed journey's stored detail and
-  // events for its page, or sends the page's new field to a reader that did
-  // not ask: an older web app parses strictly and would refuse the journey.
+  // events for its page, sends the page's new field to a reader that did not
+  // ask (an older web app parses strictly and would refuse the journey), or
+  // reads the whole journey for that reader.
   it('names the agent a guess brought into a journey, to a reader that asks', async () => {
     await withApiDatabaseTestFixture(async ({ runtime }) => {
       const { graph, scope, send, linking } = await workspace(
@@ -377,6 +379,8 @@ describe('the linking job on Core’s journey linker', () => {
       ]);
       await linking.link(scope);
 
+      const store = createJourneyReadStore({ database: runtime.db });
+      const readWhole: string[] = [];
       const app = Fastify();
       app.setValidatorCompiler(validatorCompiler);
       app.setSerializerCompiler(serializerCompiler);
@@ -385,7 +389,16 @@ describe('the linking job on Core’s journey linker', () => {
         return Promise.resolve();
       });
       await app.register(journeysRoutes, {
-        journeys: createJourneysService({ database: runtime.db }),
+        journeys: createJourneysService({
+          database: runtime.db,
+          readStore: {
+            ...store,
+            findJourneyDetail: (executor, within, journeyId) => {
+              readWhole.push(journeyId);
+              return store.findJourneyDetail(executor, within, journeyId);
+            },
+          },
+        }),
       });
       const read = async (headers: Record<string, string>) => {
         const response = await app.inject({
@@ -407,6 +420,7 @@ describe('the linking job on Core’s journey linker', () => {
           signedIn: null,
         });
         expect(await read({})).not.toHaveProperty('attribution');
+        expect(readWhole).toEqual(['journey:a-1']);
       } finally {
         await app.close();
       }
