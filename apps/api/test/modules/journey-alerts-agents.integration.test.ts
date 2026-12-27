@@ -105,7 +105,6 @@ async function evaluatedVisit(
   );
   await insertWorkflowVersion(db, { ...scope, content: JOB });
   for (const name of ['claude-code', 'codex'])
-    // eslint-disable-next-line no-await-in-loop -- one connection
     await simulationAgentBuilder({ name }).insert(db);
   await send(events);
   // No HTTP intake takes a model; telemetry's stored steps carry one.
