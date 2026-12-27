@@ -306,12 +306,19 @@ describe('who took the steps a journey’s own name does not cover', () => {
   });
 
   // Fails if someone names a group by its first step's word where its steps
-  // name two harnesses.
+  // name two harnesses, or passes on an empty name, which the page's schema
+  // refuses: the whole journey would then fail to open.
   it.each([
     [
       'two harnesses in one group',
       { 'codex-2': { userAgent: 'claude-code/2.0.0' } },
       1,
+    ],
+    ['an MCP client with an empty name', { page: { client: '' } }, 3],
+    [
+      'a verified bot with an empty name',
+      { page: { verifiedBot: { name: '', category: 'AI Assistant' } } },
+      3,
     ],
   ])('names nobody for %s', (_, actors, steps) => {
     expect(guessedInto({ actors }).otherAgents).toEqual([

@@ -422,7 +422,7 @@ export function identityOf(
 
 /**
  * The harness an identity names, else its agent; null where it names neither.
- * Two harnesses (mixed or in conflict) name nobody.
+ * Two harnesses (mixed or in conflict) name nobody, and an empty name is none.
  */
 export function namedAgentOf({
   actor,
@@ -430,7 +430,9 @@ export function namedAgentOf({
 }: JourneyIdentity): { name: string; basis: JourneyActorBasis } | null {
   if (harness === null && actor.kind !== 'agent') return null;
   const { name, basis } = harness ?? actor;
-  return name === null || basis === null ? null : { name, basis };
+  return name === null || name === '' || basis === null
+    ? null
+    : { name, basis };
 }
 
 /** The harness the journeys list shows: the one the page shows, or none. */
