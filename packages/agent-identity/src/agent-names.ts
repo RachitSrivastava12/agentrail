@@ -63,6 +63,14 @@ const BY_CLIENT = new Map(
   ),
 );
 
+const BY_WHOLE_USER_AGENT = new Map(
+  KNOWN_AGENTS.flatMap((agent) =>
+    agent.wholeUserAgent.map(
+      (written) => [written.trim().toLowerCase(), agent] as const,
+    ),
+  ),
+);
+
 /** A version written as its own word after a name in words: `2.40.0`. */
 const VERSION_WORD = /^v?\d[\w.+-]*$/u;
 
@@ -95,12 +103,18 @@ function matchAt(
 
 /**
  * What a user agent names, the highest-ranked where it names several, of the
- * kinds asked for (all of them unless told); null where it names none.
+ * kinds asked for (all of them unless told); null where it names none. One
+ * the list gives whole names that entry alone, whatever its tokens name.
  */
 export function agentOfUserAgent(
   userAgent: string | null,
   kinds?: readonly KnownAgent['type'][],
 ): Named | null {
+  const whole = BY_WHOLE_USER_AGENT.get((userAgent ?? '').trim().toLowerCase());
+  if (whole !== undefined)
+    return kinds === undefined || kinds.includes(whole.type)
+      ? { agent: whole, version: null }
+      : null;
   const tokens = productTokensOf(userAgent);
   let best: Named | null = null;
   for (const [index, { name }] of tokens.entries())
