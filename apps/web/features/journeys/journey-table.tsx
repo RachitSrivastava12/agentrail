@@ -204,14 +204,21 @@ function JourneyRow({
               className="flex min-w-0 items-center gap-3 text-left"
             >
               <ActorMark actor={journey.actor} />
-              <span className="flex min-w-0 flex-col">
+              <span className="flex min-w-0 flex-col max-xl:min-w-44">
                 <span className="truncate text-sm leading-5 font-medium">
                   {name}
                 </span>
-                <span className="truncate text-xs leading-[17px] font-normal text-[var(--color-text-tertiary)]">
-                  {[basis, onSteps, host]
-                    .filter((part) => part !== null)
-                    .join(' · ')}
+                <span className="flex overflow-hidden text-xs leading-[17px] font-normal whitespace-nowrap text-[var(--color-text-tertiary)]">
+                  <span className="shrink-0">
+                    {onSteps === null ? basis : `${basis} · ${onSteps}`}
+                  </span>
+                  {/* Where the table is short of room the host asks for none
+                      of its own, so it is cut and the count never is. */}
+                  {host === null ? null : (
+                    <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre max-xl:w-0 max-xl:grow">
+                      {` · ${host}`}
+                    </span>
+                  )}
                 </span>
               </span>
             </Link>
