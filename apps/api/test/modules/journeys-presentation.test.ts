@@ -221,8 +221,8 @@ const guess = (from: string, to: string): StoredLink => ({
 
 /**
  * A Claude Code journey (`claude-1`, its anchor, and `claude-2`) a guess
- * joined a Codex session to (`codex-1`, `codex-2`), and another guess a step
- * nothing names (`page`).
+ * joined a Codex session to (`codex-1`, `codex-2`), and further guesses a step
+ * nothing names (`page`) and a Codex step of its own (`codex-3`).
  */
 function guessedInto(signedInAt?: string) {
   const agents = {
@@ -231,6 +231,7 @@ function guessedInto(signedInAt?: string) {
     'codex-1': 'codex-mcp-client/0.166.0',
     'codex-2': 'codex-mcp-client/0.166.0',
     page: baseEvent.actor.userAgent,
+    'codex-3': 'codex-mcp-client/0.166.0',
   };
   const events = Object.entries(agents).map(
     ([id, userAgent]): LinkageEvent => ({
@@ -248,6 +249,7 @@ function guessedInto(signedInAt?: string) {
     'codex-1': 'claude-2>codex-1',
     'codex-2': 'codex-1>codex-2',
     page: 'codex-2>page',
+    'codex-3': 'page>codex-3',
   };
   const detail: LinkedJourneyDetail = {
     journey: {
@@ -267,6 +269,7 @@ function guessedInto(signedInAt?: string) {
       guess('claude-2', 'codex-1'),
       proof('codex-1', 'codex-2'),
       guess('codex-2', 'page'),
+      guess('page', 'codex-3'),
     ],
     ambiguities: [],
     clockOffsets: [],
@@ -281,10 +284,11 @@ function guessedInto(signedInAt?: string) {
 describe('who took the steps a journey’s own name does not cover', () => {
   // Fails if someone names a journey's groups from the whole journey, joins
   // two groups on a guess or a link that failed its bound (either would make
-  // Codex's steps Claude Code's), or counts the guessed page as Codex's.
-  it('names a guessed agent on its own, with only the steps proven to be its', () => {
+  // Codex's steps Claude Code's), counts the guessed page as Codex's, or
+  // lists one agent once for each of its groups.
+  it('names a guessed agent once, with only the steps its own groups hold', () => {
     expect(guessedInto().otherAgents).toEqual([
-      { name: 'Codex', basis: 'declared', steps: 2 },
+      { name: 'Codex', basis: 'declared', steps: 3 },
     ]);
   });
 

@@ -153,15 +153,15 @@ export type JourneyBehaviourView = z.infer<typeof journeyBehaviourSchema>;
 export const journeyAttributionSchema = z
   .object({
     /**
-     * Each other group of proven steps that names an agent or a harness, by
-     * the group's first step: two groups can give one name.
+     * The agents and harnesses the other groups name, each name and basis
+     * once, in the order of the first group that gave it.
      */
     otherAgents: z.array(
       z
         .object({
           name: id,
           basis: z.enum(JOURNEY_ACTOR_BASES),
-          /** Every step in the group. */
+          /** Every step of the groups that gave this name and basis. */
           steps: count,
         })
         .strict(),

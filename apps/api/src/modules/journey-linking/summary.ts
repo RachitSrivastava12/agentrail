@@ -114,8 +114,9 @@ export function summaryOf(
  * What the journey's own name does not say, as it covers only the steps
  * proven to its anchor: the agents its other proven groups name, each group
  * named by the same rules from its own steps, and whether its sign-in
- * (`signedIn`, its row's) is on a step proven to its anchor. The engine read
- * the wire of the anchor's group alone, so the others are named without it.
+ * (`signedIn`, its row's) is on a step proven to its anchor. Groups of one
+ * name and basis are counted together. The engine read the wire of the
+ * anchor's group alone, so the others are named without it.
  */
 export function attributionOf(
   detail: LinkedJourneyDetail,
@@ -124,19 +125,20 @@ export function attributionOf(
 ): JourneyAttribution {
   const stepOf = stepReaderOf(detail);
   const { eventId: anchor } = detail.journey.anchor;
-  const attribution: JourneyAttribution = {
-    otherAgents: [],
-    signedIn: signedIn ? 'inferred' : null,
-  };
+  const others = new Map<string, JourneyAttribution['otherAgents'][number]>();
+  let signIn: JourneyAttribution['signedIn'] = signedIn ? 'inferred' : null;
   for (const group of provenGroupsOf(detail.journey, detail.links)) {
     const steps = eventsUnder(group, eventById).map(stepOf);
     if (group.includes(anchor)) {
-      if (signedIn && signedInOf(steps)) attribution.signedIn = 'proven';
+      if (signedIn && signedInOf(steps)) signIn = 'proven';
       continue;
     }
     const named = namedAgentOf(identityOf(steps, NO_BEHAVIOUR, steps));
-    if (named !== null)
-      attribution.otherAgents.push({ ...named, steps: steps.length });
+    if (named === null) continue;
+    const key = JSON.stringify([named.name, named.basis]);
+    const held = others.get(key);
+    if (held === undefined) others.set(key, { ...named, steps: steps.length });
+    else held.steps += steps.length;
   }
-  return attribution;
+  return { otherAgents: [...others.values()], signedIn: signIn };
 }
