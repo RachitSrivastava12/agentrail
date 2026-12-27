@@ -51,8 +51,8 @@ export interface KnownAgent {
    */
   readonly userAgent: readonly string[];
   /**
-   * User agents that are its own only whole, character for character, and are
-   * read before any token in them: one whose token names another entry.
+   * User agents that are its own only whole, without case, and are read
+   * before any token in them: one whose token names another entry.
    */
   readonly wholeUserAgent: readonly string[];
   /** Its MCP `clientInfo` names, matched whole and without case. */
@@ -503,7 +503,7 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
    * So it says whose program asked and not which, as a library's name says
    * nothing of who ran it, and is typed as one.
    */
-  entry('Meta fetch (indexer or assistant)', 'library', 'Meta', {
+  entry('Meta fetch (indexer or assistant)', 'library', null, {
     wholeUserAgent: ['meta-webindexer/1.1'],
   }),
   entry('meta-externalads', 'crawler', 'Meta', {

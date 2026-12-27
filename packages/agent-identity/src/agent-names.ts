@@ -58,7 +58,9 @@ const BY_CLIENT = new Map(
 
 const BY_WHOLE_USER_AGENT = new Map(
   KNOWN_AGENTS.flatMap((agent) =>
-    agent.wholeUserAgent.map((written) => [written, agent] as const),
+    agent.wholeUserAgent.map(
+      (written) => [written.trim().toLowerCase(), agent] as const,
+    ),
   ),
 );
 
@@ -101,7 +103,7 @@ export function agentOfUserAgent(
   userAgent: string | null,
   kinds?: readonly KnownAgent['type'][],
 ): Named | null {
-  const whole = BY_WHOLE_USER_AGENT.get(userAgent ?? '');
+  const whole = BY_WHOLE_USER_AGENT.get((userAgent ?? '').trim().toLowerCase());
   if (whole !== undefined)
     return kinds === undefined || kinds.includes(whole.type)
       ? { agent: whole, version: null }
