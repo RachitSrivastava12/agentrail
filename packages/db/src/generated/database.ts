@@ -330,6 +330,9 @@ export type JourneyActorBasis = 'declared' | 'observed' | 'verified';
 
 export type JourneyActorKind = 'agent' | 'crawler' | 'person' | 'unknown';
 
+export type JourneyAlertAgentBasis =
+  'declared' | 'observed' | 'unnamed' | 'verified';
+
 export type JourneyAlertEntrySurface = 'api' | 'docs' | 'mcp' | 'web_app';
 
 export type JourneyAlertOutcomeKind = 'job' | 'none' | 'outside' | 'probe';
@@ -1331,6 +1334,9 @@ export interface IntegrationConnections {
 }
 
 export interface JourneyAlertOutcomes {
+  agent: string | null;
+  agent_basis: JourneyAlertAgentBasis | null;
+  agent_model: string | null;
   answer: string | null;
   created_at: Generated<Timestamp>;
   ended_at: Timestamp;
