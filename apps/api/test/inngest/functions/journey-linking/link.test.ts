@@ -65,6 +65,7 @@ function linked(
   timings = { readLinkMs: 1, writeTxMs: 1 },
   writes = { unchangedJourneys: 0, deletedJourneys: 0, insertedJourneys: 1 },
   phases = PHASES,
+  maxCalls?: number,
 ): LinkOutcome {
   return {
     kind: 'linked',
@@ -73,6 +74,7 @@ function linked(
     newEvents: 1,
     journeys: 1,
     hasMoreCalls,
+    ...(maxCalls === undefined ? {} : { maxCalls }),
     ...writes,
     ...timings,
     ...phases,
@@ -80,12 +82,17 @@ function linked(
 }
 
 /** The linker would not take a stretch: try half of it. */
-function shorter(maxCalls: number, phases = PHASES): LinkOutcome {
+function shorter(
+  maxCalls: number,
+  phases = PHASES,
+  attemptedMaxCalls?: number,
+): LinkOutcome {
   return {
     kind: 'fall-back',
     next: { kind: 'whole', maxCalls },
     refusal: 'duplicate-span',
     detail: 'DuplicateSpanError: span s1 is on two events',
+    ...(attemptedMaxCalls === undefined ? {} : { maxCalls: attemptedMaxCalls }),
     ...phases,
   };
 }
@@ -700,19 +707,22 @@ describe('the linking job, through Inngest', () => {
       linkWorkerMs: 380,
     };
     const linking = service([
-      shorter(5_000, refusedPhases),
+      shorter(5_000, refusedPhases, 10_000),
       linked(
         'r1',
         true,
         { readLinkMs: 1_234, writeTxMs: 567 },
         { unchangedJourneys: 40, deletedJourneys: 3, insertedJourneys: 5 },
         storedPhases,
+        5_000,
       ),
       linked(
         'r2',
         false,
         { readLinkMs: 89, writeTxMs: 10 },
         { unchangedJourneys: 0, deletedJourneys: 2, insertedJourneys: 1 },
+        PHASES,
+        10_000,
       ),
     ]);
     const { error } = await linkRun(linking, [], client);
@@ -721,13 +731,31 @@ describe('the linking job, through Inngest', () => {
     expect(
       lines.filter(
         (line) =>
+          (line as { msg?: unknown }).msg === 'journey linking attempt started',
+      ),
+    ).toMatchObject([
+      { attemptKind: 'whole', stepIndex: 0 },
+      { attemptKind: 'whole', maxCalls: 5_000, stepIndex: 1 },
+      { attemptKind: 'whole', stepIndex: 2 },
+    ]);
+    expect(
+      lines.filter(
+        (line) =>
+          (line as { msg?: unknown }).msg ===
+          'Journey linker refused an attempt',
+      ),
+    ).toMatchObject([{ next: 'whole', maxCalls: 10_000 }]);
+    expect(
+      lines.filter(
+        (line) =>
           (line as { msg?: unknown }).msg ===
           'journey linking attempt finished',
       ),
     ).toMatchObject([
-      { outcome: 'fall-back', ...refusedPhases },
+      { outcome: 'fall-back', maxCalls: 10_000, ...refusedPhases },
       {
         outcome: 'linked',
+        maxCalls: 5_000,
         hasMoreCalls: true,
         readLinkMs: 1_234,
         writeTxMs: 567,
@@ -738,6 +766,7 @@ describe('the linking job, through Inngest', () => {
       },
       {
         outcome: 'linked',
+        maxCalls: 10_000,
         hasMoreCalls: false,
         readLinkMs: 89,
         writeTxMs: 10,

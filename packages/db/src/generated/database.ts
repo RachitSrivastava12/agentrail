@@ -1473,6 +1473,13 @@ export interface JourneyLinkingRuns {
   workspace_id: string;
 }
 
+export interface JourneyLinkingWindowLimits {
+  max_calls: number;
+  org_id: string;
+  updated_at: Generated<Timestamp>;
+  workspace_id: string;
+}
+
 export interface JourneySources {
   created_at: Generated<Timestamp>;
   created_by: string;
@@ -2554,6 +2561,7 @@ export interface DB {
   journey_linking_coverage: JourneyLinkingCoverage;
   journey_linking_revisions: JourneyLinkingRevisions;
   journey_linking_runs: JourneyLinkingRuns;
+  journey_linking_window_limits: JourneyLinkingWindowLimits;
   journey_sources: JourneySources;
   journey_telemetry_logs: JourneyTelemetryLogs;
   journey_telemetry_spans: JourneyTelemetrySpans;

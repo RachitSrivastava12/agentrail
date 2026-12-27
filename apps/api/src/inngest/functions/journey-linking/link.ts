@@ -62,6 +62,53 @@ function leftCalls(
     : outcome.callsLeft > 0;
 }
 
+function finishedLogFields(
+  asked: LinkAttempt | undefined,
+  answer: LinkOutcome,
+  elapsedMs: number,
+) {
+  return {
+    outcome: answer.kind,
+    attemptKind: asked?.kind ?? 'whole',
+    elapsedMs,
+    // A run that stored says what is left and where its time went: reading
+    // and linking, or the write holding the run lock.
+    ...(answer.kind === 'linked' || answer.kind === 'skipped'
+      ? {
+          hasMoreCalls: answer.hasMoreCalls,
+          readLinkMs: answer.readLinkMs,
+          writeTxMs: answer.writeTxMs,
+        }
+      : {}),
+    // A run that linked, or whose window was refused, also says its
+    // whole-window size and where that time went: the raw store, PostgreSQL
+    // or the worker.
+    ...(answer.kind === 'linked' || answer.kind === 'fall-back'
+      ? {
+          ...(answer.maxCalls === undefined
+            ? {}
+            : { maxCalls: answer.maxCalls }),
+          readNewEventsMs: answer.readNewEventsMs,
+          readReachableMs: answer.readReachableMs,
+          readMembersMs: answer.readMembersMs,
+          readSnapshotsMs: answer.readSnapshotsMs,
+          linkWorkerMs: answer.linkWorkerMs,
+        }
+      : {}),
+    // And how much of what it reopened it rewrote: a journey it computed
+    // exactly as stored is left, not deleted and inserted.
+    ...(answer.kind === 'linked'
+      ? {
+          newEvents: answer.newEvents,
+          unchangedJourneys: answer.unchangedJourneys,
+          deletedJourneys: answer.deletedJourneys,
+          insertedJourneys: answer.insertedJourneys,
+        }
+      : {}),
+    ...(answer.kind === 'fall-back' ? { next: answer.next } : {}),
+  };
+}
+
 /**
  * The first arrival notification admitted for a workspace starts a fixed
  * collection window. A run reads the workspace's earliest pending calls and
@@ -75,8 +122,12 @@ function leftCalls(
  * alone, then skipping it, and the job makes each attempt a step of its own,
  * each reading afresh, so a worker that took five minutes to fail is not
  * repeated inside one step and attempts survive a restart. No refused window
- * keeps a workspace's calls pending. After a run stores anything, or the call
- * an attempt named turns out to be gone, the next starts from the normal size.
+ * keeps a workspace's calls pending. A refused whole attempt with more than
+ * one call remembers the halved size for the workspace; after a run stores
+ * anything, or the call an attempt named turns out to be gone, the next step
+ * asks with no size so the service starts from the remembered size (or the
+ * normal size once full runs double it back or a `proofs-only`/`skip` run
+ * clears it).
  *
  * A wake that arrives while an arrival run is live is skipped, and its call
  * may have come after the ledger was last read. So every run that ends the
@@ -235,7 +286,13 @@ function createLinkingFunction(
           async () => {
             const started = performance.now();
             inngest.logger.info(
-              { attemptKind: asked?.kind ?? 'whole', stepIndex: index },
+              {
+                attemptKind: asked?.kind ?? 'whole',
+                ...(asked?.kind === 'whole'
+                  ? { maxCalls: asked.maxCalls }
+                  : {}),
+                stepIndex: index,
+              },
               'journey linking attempt started',
             );
             const answer = await withDatabaseErrorTranslation(() =>
@@ -248,47 +305,15 @@ function createLinkingFunction(
                     `The linker refused its window (${answer.refusal}): ${answer.detail}`,
                   ),
                   next: answer.next.kind,
+                  ...(answer.maxCalls === undefined
+                    ? {}
+                    : { maxCalls: answer.maxCalls }),
                 },
                 'Journey linker refused an attempt',
               );
             const elapsedMs = Math.round(performance.now() - started);
             inngest.logger.info(
-              {
-                outcome: answer.kind,
-                attemptKind: asked?.kind ?? 'whole',
-                elapsedMs,
-                // A run that stored says what is left and where its time
-                // went: reading and linking, or the write holding the run lock.
-                ...(answer.kind === 'linked' || answer.kind === 'skipped'
-                  ? {
-                      hasMoreCalls: answer.hasMoreCalls,
-                      readLinkMs: answer.readLinkMs,
-                      writeTxMs: answer.writeTxMs,
-                    }
-                  : {}),
-                // A run that linked, or whose window was refused, also says
-                // where that time went: the raw store, PostgreSQL or the worker.
-                ...(answer.kind === 'linked' || answer.kind === 'fall-back'
-                  ? {
-                      readNewEventsMs: answer.readNewEventsMs,
-                      readReachableMs: answer.readReachableMs,
-                      readMembersMs: answer.readMembersMs,
-                      readSnapshotsMs: answer.readSnapshotsMs,
-                      linkWorkerMs: answer.linkWorkerMs,
-                    }
-                  : {}),
-                // And how much of what it reopened it rewrote: a journey it
-                // computed exactly as stored is left, not deleted and inserted.
-                ...(answer.kind === 'linked'
-                  ? {
-                      newEvents: answer.newEvents,
-                      unchangedJourneys: answer.unchangedJourneys,
-                      deletedJourneys: answer.deletedJourneys,
-                      insertedJourneys: answer.insertedJourneys,
-                    }
-                  : {}),
-                ...(answer.kind === 'fall-back' ? { next: answer.next } : {}),
-              },
+              finishedLogFields(asked, answer, elapsedMs),
               'journey linking attempt finished',
             );
             return { ...answer, elapsedMs };
