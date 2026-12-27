@@ -4,7 +4,7 @@ import type { DatabaseRuntime } from '@agentrail/db';
 import { InngestTestEngine, mockCtx } from '@inngest/test';
 import { Inngest, type InngestFunction } from 'inngest';
 import pino from 'pino';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createJourneyLinkingFunctions } from '../../../../src/inngest/functions/index.js';
 import {
@@ -28,13 +28,22 @@ const SCOPE: WorkspaceScope = {
   workspaceId: '019a0000-0000-7000-8000-0000000000b1',
 };
 
+/** The re-check an arrival run asks for as it ends. */
+const RECHECK = {
+  name: 'journey-linking/continuation.requested',
+  data: { schemaVersion: 1, ...SCOPE, attempt: null },
+};
+
 // Inngest normally completes the sleep before calling the next step.
 const COLLECTED_ARRIVALS = { id: 'collect-arrivals', handler: () => null };
 
-function inngest() {
+/** Every arrival run sends an event as it ends, which this client accepts. */
+function inngest(logger = pino({ enabled: false })) {
   return new Inngest({
     id: 'journey-linking-test',
-    logger: pino({ enabled: false }),
+    eventKey: 'test-event-key',
+    logger,
+    fetch: () => Promise.resolve(Response.json({ ids: ['next'], status: 200 })),
   });
 }
 
@@ -168,9 +177,11 @@ describe("the linking job's admission", () => {
     expect(continued.opts.debounce).toBeUndefined();
   });
 
-  // Fails if someone restores the sliding debounce, queues every arrival,
-  // or applies arrival admission to continuations carrying a fallback.
-  it('admits a bounded number of arrival wakes per workspace and lets continuations through', () => {
+  // Fails if someone restores the sliding debounce or the rate limit (Inngest
+  // charges it for a wake the singleton then skips, so the next wake is
+  // refused too and its call waits for the sweep), queues every arrival, or
+  // applies arrival admission to continuations carrying a fallback.
+  it('admits one live arrival run per workspace and lets continuations through', () => {
     const arrived = createJourneyLinkingFunction(inngest(), service([]), 4);
     const continued = createJourneyLinkingContinuationFunction(
       inngest(),
@@ -178,11 +189,7 @@ describe("the linking job's admission", () => {
       4,
     );
 
-    expect(arrived.opts.rateLimit).toEqual({
-      limit: 1,
-      period: '1m',
-      key: 'event.data.workspaceId',
-    });
+    expect(arrived.opts.rateLimit).toBeUndefined();
     expect(arrived.opts.singleton).toEqual({
       key: 'event.data.workspaceId',
       mode: 'skip',
@@ -193,7 +200,7 @@ describe("the linking job's admission", () => {
     expect(continued.opts.singleton).toBeUndefined();
   });
 
-  // Fails if someone reads the ledger before the rate-limit window closes:
+  // Fails if someone reads the ledger before the collection window closes:
   // arrivals at the end of a burst could then wait for the sweep.
   it('collects the arrival window before reading the ledger', async () => {
     const actions = new Map<string, unknown>();
@@ -234,8 +241,7 @@ describe("the linking job's admission", () => {
   });
 
   // Fails if someone ignores a custom arrivalWindow in createJourneyLinkingFunction
-  // or createJourneyLinkingFunctions, lets rateLimit.period and collect-arrivals
-  // sleep diverge, reintroduces debounce, or drops singleton skip.
+  // or createJourneyLinkingFunctions, reintroduces debounce, or drops singleton skip.
   it('forwards a custom arrivalWindow through createJourneyLinkingFunction and createJourneyLinkingFunctions while keeping fixed-window admission', async () => {
     const recordSleep = async (
       fn: InngestFunction.Any,
@@ -274,11 +280,6 @@ describe("the linking job's admission", () => {
       undefined,
       '20s',
     );
-    expect(direct.opts.rateLimit).toEqual({
-      key: 'event.data.workspaceId',
-      limit: 1,
-      period: '20s',
-    });
     expect(direct.opts.debounce).toBeUndefined();
     expect(direct.opts.throttle).toBeUndefined();
     expect(direct.opts.singleton).toEqual({
@@ -313,11 +314,6 @@ describe("the linking job's admission", () => {
     const bundledLink = findById(customBundle, 'journey-linking-link');
     const bundledContinue = findById(customBundle, 'journey-linking-continue');
 
-    expect(bundledLink.opts.rateLimit).toEqual({
-      key: 'event.data.workspaceId',
-      limit: 1,
-      period: '20s',
-    });
     expect(bundledLink.opts.debounce).toBeUndefined();
     expect(bundledLink.opts.throttle).toBeUndefined();
     expect(bundledLink.opts.singleton).toEqual({
@@ -330,7 +326,7 @@ describe("the linking job's admission", () => {
       ]),
     ).toEqual([['collect-arrivals', '20s']]);
     expect(nextDueAt).toHaveBeenCalledWith(SCOPE);
-    expect(sent).toMatchObject([duePassEventOf(SCOPE, deadline)]);
+    expect(sent).toMatchObject([duePassEventOf(SCOPE, deadline), RECHECK]);
     expect(bundledContinue.opts.rateLimit).toBeUndefined();
     expect(bundledContinue.opts.singleton).toBeUndefined();
     expect(bundledContinue.opts.debounce).toBeUndefined();
@@ -346,11 +342,6 @@ describe("the linking job's admission", () => {
       now: undefined,
     });
     const defaultBundledLink = findById(defaultBundle, 'journey-linking-link');
-    expect(defaultBundledLink.opts.rateLimit).toEqual({
-      key: 'event.data.workspaceId',
-      limit: 1,
-      period: '1m',
-    });
     expect(
       await recordSleep(defaultBundledLink, [
         { id: 'link-0', handler: () => ({ kind: 'up-to-date' }) },
@@ -678,15 +669,12 @@ describe('the linking job, through Inngest', () => {
   // be told to be ClickHouse's, PostgreSQL's or the worker's.
   it("logs a stored run's phase times, whether it left calls, and what it rewrote", async () => {
     const lines: unknown[] = [];
-    const client = new Inngest({
-      id: 'journey-linking-test',
-      logger: pino(
+    const client = inngest(
+      pino(
         { base: null },
-        {
-          write: (line: string) => lines.push(JSON.parse(line)),
-        },
+        { write: (line: string) => lines.push(JSON.parse(line)) },
       ),
-    });
+    );
     const refusedPhases = {
       readNewEventsMs: 4_100,
       readReachableMs: 900,
@@ -829,6 +817,114 @@ function sweepRun(
   return { run, sent, events, checkIns };
 }
 
+describe('the re-check after an arrival run', () => {
+  const NOW = Date.parse('2026-11-28T09:30:00.000Z');
+  const RUN_ID = 'arrival-run';
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** One run of either function that finds a due alert, and what it sent. */
+  async function run(from: 'arrival' | 'continuation', outcome: LinkOutcome) {
+    const { client, sent } = alertsClient();
+    const budget = { maxSteps: 1, maxWorkMs: 300_000 };
+    const alertsDue = { nextDueAt: () => Promise.resolve(new Date(NOW)) };
+    const linking = service([outcome]);
+    const { error } = await new InngestTestEngine({
+      function:
+        from === 'arrival'
+          ? createJourneyLinkingFunction(
+              client,
+              linking,
+              1,
+              budget,
+              undefined,
+              alertsDue,
+            )
+          : createJourneyLinkingContinuationFunction(
+              client,
+              linking,
+              1,
+              budget,
+              alertsDue,
+            ),
+      transformCtx: (ctx) => ({ ...mockCtx(ctx), runId: RUN_ID }),
+    }).execute({
+      events: [
+        from === 'arrival'
+          ? {
+              name: 'journey-linking/events.arrived',
+              data: { schemaVersion: 1, ...SCOPE },
+            }
+          : RECHECK,
+      ],
+      steps: from === 'arrival' ? [COLLECTED_ARRIVALS] : [],
+    });
+    expect(error).toBeUndefined();
+    return sent;
+  }
+
+  const skipped: LinkOutcome = {
+    kind: 'skipped',
+    runId: 'r1',
+    refusal: 'duplicate-span',
+    hasMoreCalls: false,
+    readLinkMs: 1,
+    writeTxMs: 1,
+  };
+  const ALERTS = duePassEventOf(SCOPE, new Date(NOW));
+
+  // Fails if someone drops the re-check, or asks for it only where a run was
+  // stored: a call whose wake this run's singleton skipped would wait for the
+  // sweep. Fails too if someone sends it before the run's last step or with no
+  // delay (a wake skipped as the run ends would come after the re-check read
+  // the ledger), or without an id a retried send repeats.
+  it.each<{ outcome: LinkOutcome; before: unknown[] }>([
+    { outcome: linked('r1', false), before: [ALERTS] },
+    { outcome: skipped, before: [ALERTS] },
+    { outcome: { kind: 'up-to-date' }, before: [] },
+    { outcome: { kind: 'workspace-gone' }, before: [] },
+  ])(
+    'is asked for last, to start ten seconds on, when the run ends $outcome.kind',
+    async ({ outcome, before }) => {
+      expect(await run('arrival', outcome)).toMatchObject([
+        ...before,
+        {
+          ...RECHECK,
+          id: `journey-linking-recheck-${RUN_ID}`,
+          ts: NOW + 10_000,
+        },
+      ]);
+    },
+  );
+
+  // Fails if someone lets a continuation ask for one: a re-check is a
+  // continuation, so a quiet workspace would re-check itself for ever.
+  it.each<{ outcome: LinkOutcome; sent: unknown[] }>([
+    { outcome: { kind: 'up-to-date' }, sent: [] },
+    { outcome: linked('r1', false), sent: [ALERTS] },
+  ])(
+    'is never asked for by a continuation that ends $outcome.kind',
+    async ({ outcome, sent }) => {
+      expect(await run('continuation', outcome)).toMatchObject(sent);
+    },
+  );
+
+  // Fails if someone asks for one as well as handing over: the continuation
+  // already reads the ledger again, so every long backlog would link twice.
+  it('is not asked for by a run that hands over to a continuation', async () => {
+    expect(await run('arrival', linked('r1', true))).toMatchObject([
+      { ...RECHECK, id: `journey-linking-continue-${RUN_ID}` },
+      ALERTS,
+    ]);
+  });
+});
+
 describe('the linking sweep, through Inngest', () => {
   // Fails if someone stops after the first page: workspaces past it would
   // never be asked for again.
@@ -956,7 +1052,10 @@ describe('scheduling alerts after linking', () => {
         continuation,
       );
       expect(nextDueAt).toHaveBeenCalledWith(SCOPE);
-      expect(sent).toMatchObject([duePassEventOf(SCOPE, due)]);
+      expect(sent).toMatchObject([
+        duePassEventOf(SCOPE, due),
+        ...(continuation ? [] : [RECHECK]),
+      ]);
     },
   );
 
@@ -964,13 +1063,13 @@ describe('scheduling alerts after linking', () => {
   it('skips the lookup without a committed run', async () => {
     const { sent, nextDueAt } = await run({ kind: 'up-to-date' }, due);
     expect(nextDueAt).not.toHaveBeenCalled();
-    expect(sent).toEqual([]);
+    expect(sent).toMatchObject([RECHECK]);
   });
 
   // Fails if a missing deadline is turned into an immediate pass.
   it('sends nothing when no journey is due', async () => {
     const { sent, nextDueAt } = await run(linked('r1', false), null);
     expect(nextDueAt).toHaveBeenCalledWith(SCOPE);
-    expect(sent).toEqual([]);
+    expect(sent).toMatchObject([RECHECK]);
   });
 });
