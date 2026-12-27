@@ -153,6 +153,12 @@ export type JourneyBehaviourView = z.infer<typeof journeyBehaviourSchema>;
 export const journeyAttributionSchema = z
   .object({
     /**
+     * How many steps are proven to its anchor, so how many its name covers.
+     * Not `journey.verified`, which leaves out a step proofs join to the
+     * anchor when that step could also belong to another journey.
+     */
+    steps: count,
+    /**
      * The agents and harnesses the other groups name, each name and basis
      * once, in the order of the first group that gave it.
      */

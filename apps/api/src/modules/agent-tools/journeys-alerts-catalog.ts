@@ -160,7 +160,7 @@ export const journeysAlertsTools: readonly AgentTool[] = [
     name: 'journeys_get',
     title: 'Get journey',
     description:
-      'Returns the inspection view of one real-traffic journey: actor identity, behaviour and harness reading, surfaces crossed, and evidence summary. The actor is read from the steps proven to the journey’s anchor; attribution.otherAgents names the agents seen on steps joined only by inference, with how many steps each took, and attribution.signedIn is inferred where only such steps were signed in. If the journey was merged into another after re-linking, returns movedTo with the target journey ID. Read the ordered steps with journeys_get_steps.',
+      'Returns the inspection view of one real-traffic journey: actor identity, behaviour and harness reading, surfaces crossed, and evidence summary. The actor is read from the steps proven to the journey’s anchor, which attribution.steps counts; attribution.otherAgents names the agents seen on steps joined only by inference, with how many steps each took, and attribution.signedIn is inferred where only such steps were signed in. If the journey was merged into another after re-linking, returns movedTo with the target journey ID. Read the ordered steps with journeys_get_steps.',
     annotations: READ_ONLY,
     role: 'member',
     chat: false,

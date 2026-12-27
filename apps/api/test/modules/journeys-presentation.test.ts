@@ -222,9 +222,10 @@ const guess = (from: string, to: string): StoredLink => ({
 /**
  * A Claude Code journey (`claude-1`, its anchor, and `claude-2`) a guess
  * joined a Codex session to (`codex-1`, `codex-2`), and further guesses a step
- * nothing names (`page`) and a Codex step of its own (`codex-3`).
+ * nothing names (`page`) and a Codex step of its own (`codex-3`). The steps
+ * in `held` could also belong to another journey.
  */
-function guessedInto(signedInAt?: string) {
+function guessedInto(signedInAt?: string, held: readonly string[] = []) {
   const agents = {
     'claude-1': 'claude-code/2.0.0',
     'claude-2': 'claude-code/2.0.0',
@@ -257,7 +258,11 @@ function guessedInto(signedInAt?: string) {
       anchor: { eventId: 'claude-1', basis: 'earliest' },
       events: events.map(({ id }) => ({
         eventId: id,
-        state: id.startsWith('claude') ? 'proven' : 'inferred',
+        state: held.includes(id)
+          ? 'ambiguous'
+          : id.startsWith('claude')
+            ? 'proven'
+            : 'inferred',
         p: 1,
         via: via[id] ?? null,
       })),
@@ -290,6 +295,13 @@ describe('who took the steps a journey’s own name does not cover', () => {
     expect(guessedInto().otherAgents).toEqual([
       { name: 'Codex', basis: 'declared', steps: 3 },
     ]);
+  });
+
+  // Fails if someone counts the steps the name covers by their `proven` state:
+  // a held step reads ambiguous though a proof joins it to the anchor.
+  it('counts a held step under the name a proof joins it to', () => {
+    expect(guessedInto().steps).toBe(2);
+    expect(guessedInto(undefined, ['claude-1', 'claude-2']).steps).toBe(2);
   });
 
   // Fails if someone reads a sign-in from every step the journey holds: one

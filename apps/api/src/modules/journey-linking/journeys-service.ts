@@ -505,6 +505,7 @@ export function createJourneysService(deps: {
   ): Promise<JourneyAttribution> {
     if (stored === null)
       return {
+        steps: row.events,
         otherAgents: [],
         signedIn: row.actor_signed_in ? 'proven' : null,
       };
