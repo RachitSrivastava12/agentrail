@@ -158,7 +158,8 @@ export const inspectionCopy = {
     named ? 'Also seen on inferred steps:' : 'Seen on inferred steps:',
   otherAgent: (name: string, again: boolean, steps: number) =>
     `${name}${again ? ' again' : ''}, on ${counted(steps, 'step', 'steps')}`,
-  moreAgents: (count: number) => `and ${count.toLocaleString()} more`,
+  moreAgents: (count: number) =>
+    `and ${counted(count, 'more agent', 'more agents')}`,
   provenLine: 'Proof',
   inferredLine: 'Inferred',
   conditionalLine: 'Conditional',

@@ -497,7 +497,7 @@ it.each([
         otherAgents: ['A', 'B', 'C', 'D', 'E'].map((name) => other(name, 1)),
       },
     },
-    'A, on 1 step; B, on 1 step; C, on 1 step; and 2 more',
+    'A, on 1 step; B, on 1 step; C, on 1 step; and 2 more agents',
   ],
 ])(
   'says how many steps the name covers, and who else was seen: %s',

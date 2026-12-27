@@ -175,7 +175,7 @@ export function OthersSeen({
     );
   const more = others.length - shown.length;
   return (
-    <p className="text-xs text-muted-foreground">
+    <p className="text-xs break-words text-muted-foreground">
       {inspectionCopy.alsoSeen(inspection.journey.actor.name !== null)}{' '}
       <span className="text-foreground">
         {[
