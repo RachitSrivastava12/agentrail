@@ -336,6 +336,15 @@ const MINUTE_MS = 60_000;
 const WINDOW_LIMIT_HOLD_MS = 15 * MINUTE_MS;
 
 /**
+ * Smallest window size saved for future runs. A tiny window that is refused
+ * says more about the calls in it than about how many calls a run can take,
+ * and saving 1 pins a busy workspace to single-call runs for the whole hold.
+ * The fallback chain itself still halves down to 1; a workspace that genuinely
+ * can take fewer than 16 calls pays up to four extra refusals per chain.
+ */
+const WINDOW_LIMIT_FLOOR = 16;
+
+/**
  * Events one run holds at most, new and reopened together with the signed-in
  * steps read beside them. Engines that score pairs bound that work separately.
  * New and reopened events are counted before a reopened
@@ -1636,12 +1645,12 @@ export function createJourneyLinkingService(deps: {
       ) => {
         const next = nextAttempt(resolved, callIds, refusal, detail);
         if (resolved.kind === 'whole' && next.kind === 'whole') {
-          const halved = Math.min(next.maxCalls, maxCallsPerRun);
-          if (halved < maxCallsPerRun)
+          const remembered = Math.max(next.maxCalls, WINDOW_LIMIT_FLOOR);
+          if (remembered < maxCallsPerRun)
             await updateWindowLimit('save', () =>
               saveWindowLimit(db, {
                 ...scope,
-                maxCalls: halved,
+                maxCalls: remembered,
                 refusedAt: now(),
               }),
             );
