@@ -167,11 +167,21 @@ function JourneyRow({
     journey.actor.basis === null
       ? copy.notIdentified
       : copy.basis(journey.actor.basis);
+  // The list is not told which steps a name or a sign-in was read from. An
+  // ambiguous step reads so whatever joins it, so `verified` counts the name's
+  // steps only where there is none.
+  const everyStepProven = journey.inferred + journey.ambiguous === 0;
+  const onSteps =
+    journey.actor.name !== null &&
+    journey.inferred > 0 &&
+    journey.ambiguous === 0
+      ? copy.onSteps(journey.verified, journey.steps)
+      : null;
   const place = placeOf(journey.location);
   const surfaceItems = journey.surfaces.map((surface) => ({
     surface,
     label:
-      surface === 'auth' && journey.actor.signedIn
+      surface === 'auth' && journey.actor.signedIn && everyStepProven
         ? copy.signedInOn(site)
         : copy.surfaceLabel(surface),
   }));
@@ -199,7 +209,9 @@ function JourneyRow({
                   {name}
                 </span>
                 <span className="truncate text-xs leading-[17px] font-normal text-[var(--color-text-tertiary)]">
-                  {host === null ? basis : `${basis} · ${host}`}
+                  {[basis, onSteps, host]
+                    .filter((part) => part !== null)
+                    .join(' · ')}
                 </span>
               </span>
             </Link>

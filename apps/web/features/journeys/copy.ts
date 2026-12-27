@@ -339,6 +339,9 @@ export const journeysCopy = {
     `Calls itself ${declared}, behaves like ${behaved}`,
   signedIn: 'Signed-in account',
   signedInHint: 'A person’s verified account was used on it.',
+  // How many of a journey's steps its name covers.
+  onSteps: (named: number, steps: number) =>
+    `on ${named.toLocaleString()} of ${steps.toLocaleString()} steps`,
   unknownHint: 'Nothing in its steps names an agent or a signed-in person yet.',
   // A journey
   loadingJourney: 'Loading the journey…',
