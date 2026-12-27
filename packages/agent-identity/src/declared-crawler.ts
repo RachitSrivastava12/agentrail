@@ -50,6 +50,13 @@ const CONTACT = /\+https?:\/\//u;
 /** A product name that calls itself a crawler: `ExampleBot`, `site-crawler`, `Baiduspider`. */
 const CRAWLER_WORD = /(?:bot|crawler|spider)$/iu;
 
+/**
+ * A product name that says it acts for someone: an agent, an assistant or a
+ * user's fetch (`ExampleAgent`, `ExampleAssistant`, `Example-User`). It gives
+ * a contact page as a crawler does, and is none.
+ */
+const ACTS_FOR_SOMEONE = /(?:agent|assistant|user)$/iu;
+
 /** A name as a crawler writes its own: a letter, then letters, digits, `.`, `_` or `-`. */
 const CLEAN_NAME = /^[a-z][\w.-]*$/iu;
 
@@ -89,7 +96,8 @@ function ownName(
  * name it gives itself; null where it declares none. One that writes a
  * browser's user agent declares itself by what `isbot` reads in it; any
  * other by its contact URL (`+https://…`) or a product name that ends in
- * bot, crawler or spider. Never a browser an agent drives, and never what
+ * bot, crawler or spider. Never one whose own name ends in agent, assistant
+ * or user, never a browser an agent drives, and never what
  * the list names, whatever its kind: the list wins, so a fetcher, a CLI or a
  * library (`Claude-User`, `curl`, `node`) is never read here; nor the MCP
  * fetch server, which fetches for an agent's task. One past 1,024
@@ -109,10 +117,11 @@ export function declaredCrawlerOf(
   )
     return null;
   const browserShaped = BROWSER_SHAPED.test(userAgent);
+  const name = ownName(userAgent, browserShaped, maxNameLength);
+  const actsForSomeone = name !== null && ACTS_FOR_SOMEONE.test(name);
   const declares = browserShaped
-    ? crawlerPosingAsBrowser(userAgent, isbot)
-    : CONTACT.test(userAgent) || CRAWLER_WORD.test(firstProductName(userAgent));
-  return declares
-    ? { name: ownName(userAgent, browserShaped, maxNameLength) }
-    : null;
+    ? !actsForSomeone && crawlerPosingAsBrowser(userAgent, isbot)
+    : CRAWLER_WORD.test(firstProductName(userAgent)) ||
+      (!actsForSomeone && CONTACT.test(userAgent));
+  return declares ? { name } : null;
 }

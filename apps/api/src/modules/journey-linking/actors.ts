@@ -291,11 +291,27 @@ function stripServerMintedJoinKeys(event: LinkageEvent): LinkageEvent {
 }
 
 /**
+ * What ties a visit to anything beyond itself. A listed crawler follows the
+ * links it finds, the ones we marked among them, so a code it returned says
+ * which page it read and not that anyone sent it.
+ */
+function keysFromElsewhere(event: LinkageEvent, step: ActorStep): string[] {
+  const own = stripServerMintedJoinKeys(event);
+  return joinKeysOf(
+    listedCrawlerOf(step) === null
+      ? own
+      : { ...own, markers: { served: [], seen: [] } },
+  );
+}
+
+/**
  * Only anonymous HTTP visits can be filtered before linking. Edge sessions
  * with no provenance retain the legacy assumption that the edge minted them.
- * A returned session or connected span is evidence the linker must see.
+ * A returned session or connected span is evidence the linker must see, and
+ * so is a returned code, except from a listed crawler.
  */
 export function rawCrawlerOf(event: LinkageEvent): string {
+  const step = actorStepOf(event, null);
   if (
     (event.surface !== 'edge' && event.surface !== 'http') ||
     event.principal !== null ||
@@ -303,10 +319,9 @@ export function rawCrawlerOf(event: LinkageEvent): string {
     event.cli != null ||
     event.actor.client !== null ||
     event.actor.signature?.outcome === 'verified' ||
-    joinKeysOf(stripServerMintedJoinKeys(event)).length > 0
+    keysFromElsewhere(event, step).length > 0
   )
     return '';
-  const step = actorStepOf(event, null);
   const crawler = crawlerOf([step]);
   return crawler === null
     ? ''
