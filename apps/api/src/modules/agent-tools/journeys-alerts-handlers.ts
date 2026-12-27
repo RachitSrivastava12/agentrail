@@ -93,10 +93,11 @@ export function createJourneysAlertsToolHandlers(
       const workspaceId = await workspaceOf(context, input);
       const journeyId = required(input, 'journeyId');
       try {
-        const inspection = await journeys.inspect(context, {
-          workspaceId,
-          journeyId,
-        });
+        const inspection = await journeys.inspect(
+          context,
+          { workspaceId, journeyId },
+          { attribution: true },
+        );
         if ('movedTo' in inspection) {
           return result(
             `Journey ${journeyId} was merged into ${inspection.movedTo}. ${UNTRUSTED_NOTICE}`,

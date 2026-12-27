@@ -1,16 +1,18 @@
 import { type LinkageEvent } from '@agentrail/capture-schema';
+import type { JourneyAttribution } from '@agentrail/contracts';
 
-import type {
-  JourneyBehaviour,
-  LinkingEngine,
+import {
+  NO_BEHAVIOUR,
+  type JourneyBehaviour,
+  type LinkingEngine,
 } from '../../ports/linking-engine.js';
-import { actorStepOf, type ActorStep } from './actors.js';
-import { identityOf, type JourneyIdentity } from './identity.js';
+import { actorStepOf, signedInOf, type ActorStep } from './actors.js';
+import { identityOf, namedAgentOf, type JourneyIdentity } from './identity.js';
 import {
   InconsistentLinkageError,
   type LinkedJourneyDetail,
 } from './output.js';
-import { provenMembersOf } from './proof-path.js';
+import { provenGroupsOf, provenMembersOf } from './proof-path.js';
 import { stepsOf } from './views.js';
 
 export interface JourneySummary {
@@ -20,6 +22,31 @@ export interface JourneySummary {
   readonly read: JourneyBehaviour;
   /** Its proven steps, as who walked it is read from them. */
   readonly proven: readonly ActorStep[];
+}
+
+/** The events under these ids, which a journey's members name. */
+function eventsUnder(
+  eventIds: readonly string[],
+  eventById: ReadonlyMap<string, LinkageEvent>,
+): LinkageEvent[] {
+  return eventIds.map((eventId) => {
+    const event = eventById.get(eventId);
+    if (event === undefined)
+      throw new InconsistentLinkageError(
+        'A linked journey holds an event the run did not read.',
+      );
+    return event;
+  });
+}
+
+/** Reads a journey's event as naming does, with who drove it. */
+function stepReaderOf(detail: LinkedJourneyDetail) {
+  // Stored without drivers: none of its steps was read for one.
+  const drivers = new Map(
+    (detail.drivers ?? []).map((driver) => [driver.eventId, driver.kind]),
+  );
+  return (event: LinkageEvent) =>
+    actorStepOf(event, drivers.get(event.id) ?? null);
 }
 
 /**
@@ -42,24 +69,15 @@ export function summaryOf(
     throw new InconsistentLinkageError(
       'A linked journey came back from the linker with no behaviour read.',
     );
-  const members = detail.journey.events.map((member) => {
-    const event = eventById.get(member.eventId);
-    if (event === undefined)
-      throw new InconsistentLinkageError(
-        'A linked journey holds an event the run did not read.',
-      );
-    return event;
-  });
+  const members = eventsUnder(
+    detail.journey.events.map(({ eventId }) => eventId),
+    eventById,
+  );
   const [entry] = stepsOf(detail, members);
   // The engine makes no journey without a member.
   if (entry === undefined)
     throw new InconsistentLinkageError('A linked journey has no steps.');
-  // Stored without drivers: none of its steps was read for one.
-  const drivers = new Map(
-    (detail.drivers ?? []).map((driver) => [driver.eventId, driver.kind]),
-  );
-  const stepOf = (event: LinkageEvent) =>
-    actorStepOf(event, drivers.get(event.id) ?? null);
+  const stepOf = stepReaderOf(detail);
   const byProof = provenMembersOf(detail.journey, detail.links);
   const every = members.map(stepOf);
   const provenEvents = members.filter(({ id }) => byProof.has(id));
@@ -89,5 +107,47 @@ export function summaryOf(
     identity,
     read: resolvedRead,
     proven,
+  };
+}
+
+/**
+ * What the journey's own name does not say, as it covers only the steps
+ * proven to its anchor: how many those are, whatever their state; the agents
+ * its other proven groups name, each group named by the same rules from its
+ * own steps; and whether its sign-in (`signedIn`, its row's) is on a step
+ * proven to its anchor. Groups of one name and basis are counted together.
+ * The engine read the wire of the anchor's group alone, so the others are
+ * named without it.
+ */
+export function attributionOf(
+  detail: LinkedJourneyDetail,
+  eventById: ReadonlyMap<string, LinkageEvent>,
+  signedIn: boolean,
+): JourneyAttribution {
+  const stepOf = stepReaderOf(detail);
+  const { eventId: anchor } = detail.journey.anchor;
+  const groups = provenGroupsOf(detail.journey, detail.links);
+  const own = groups.find((group) => group.includes(anchor));
+  if (own === undefined)
+    throw new InconsistentLinkageError(
+      'A stored journey does not hold its anchor.',
+    );
+  const signInProven =
+    signedIn && signedInOf(eventsUnder(own, eventById).map(stepOf));
+  const others = new Map<string, JourneyAttribution['otherAgents'][number]>();
+  for (const group of groups) {
+    if (group === own) continue;
+    const steps = eventsUnder(group, eventById).map(stepOf);
+    const named = namedAgentOf(identityOf(steps, NO_BEHAVIOUR, steps));
+    if (named === null) continue;
+    const key = JSON.stringify([named.name, named.basis]);
+    const held = others.get(key);
+    if (held === undefined) others.set(key, { ...named, steps: steps.length });
+    else held.steps += steps.length;
+  }
+  return {
+    steps: own.length,
+    otherAgents: [...others.values()],
+    signedIn: signedIn ? (signInProven ? 'proven' : 'inferred') : null,
   };
 }
