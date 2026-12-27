@@ -376,7 +376,7 @@ describe('the linking job on Core’s journey linker', () => {
       await send([
         edgeEvent('a-1', at, 'session-a', claude),
         edgeEvent('b-1', at + 1_000, 'session-b', codex),
-        edgeEvent('b-2', at + 2_000, 'session-b', codex),
+        edgeEvent('b-2', at + 2_000, 'session-b', 'Mozilla/5.0'),
         edgeEvent('c-1', at + 3_000, 'session-c', codex),
         edgeEvent('c-2', at + 4_000, 'session-c', codex),
       ]);

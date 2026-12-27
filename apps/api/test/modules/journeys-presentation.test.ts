@@ -221,7 +221,8 @@ const guess = (from: string, to: string): StoredLink => ({
 
 /**
  * A Claude Code journey (`claude-1`, its anchor, and `claude-2`) a guess
- * joined a Codex session to (`codex-1`, `codex-2`), and further guesses a step nothing names (`page`) and a
+ * joined a Codex session to (`codex-1`, which names itself, and `codex-2`,
+ * which does not), and further guesses a step nothing names (`page`) and a
  * Codex step of its own (`codex-3`). The steps in `held` could also belong to
  * another journey; `actors` replaces what steps say of who took them.
  */
@@ -238,7 +239,7 @@ function guessedInto({
     'claude-1': 'claude-code/2.0.0',
     'claude-2': 'claude-code/2.0.0',
     'codex-1': 'codex-mcp-client/0.166.0',
-    'codex-2': 'codex-mcp-client/0.166.0',
+    'codex-2': baseEvent.actor.userAgent,
     page: baseEvent.actor.userAgent,
     'codex-3': 'codex-mcp-client/0.166.0',
   };
@@ -297,7 +298,8 @@ function guessedInto({
 describe('who took the steps a journey’s own name does not cover', () => {
   // Fails if someone names a journey's groups from the whole journey, joins
   // two groups on a guess or a link that failed its bound (either would make
-  // Codex's steps Claude Code's), counts the guessed page as Codex's, or
+  // Codex's steps Claude Code's), counts the guessed page as Codex's, names
+  // steps one by one (the Codex step that names nobody would go missing), or
   // lists one agent once for each of its groups.
   it('names a guessed agent once, with only the steps its own groups hold', () => {
     expect(guessedInto().otherAgents).toEqual([
