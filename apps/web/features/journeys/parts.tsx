@@ -15,17 +15,21 @@ import {
 } from 'lucide-react';
 import type {
   JourneyActor,
+  JourneyInspection,
   JourneyStep,
   JourneySurface,
 } from '@agentrail/contracts';
 import { Badge } from '@agentrail/ui/components/badge';
+import { InfoTip } from '@agentrail/ui/components/info-tip';
 import { MetaSeparator } from '@agentrail/ui/components/meta-separator';
 import { cn } from '@agentrail/ui/lib/utils';
 import { McpIcon } from '../../components/protocol-icons';
 import { AgentLogo } from '../simulations/agent-logo';
 import { HostName, ModelMark } from '../../components/named-logo';
+import { aboutLabel } from '../../copy/tooltips';
 import { journeysCopy as copy } from './copy';
-import { actorName } from './present';
+import { inspectionCopy } from './inspection-copy';
+import { actorName, namedSteps, othersSeen } from './present';
 
 // DB-IP's free database is licensed on condition that it is credited, with a
 // link, wherever a location it gave is shown.
@@ -104,18 +108,29 @@ export function SurfaceGlyph({
 }
 
 // Who walked a journey: the agent's or program's own name where it gave one,
-// what that makes it beneath with whether a person's account was used, and
-// how that is known.
-export function ActorSummary({ actor }: { actor: JourneyActor }) {
+// what that makes it beneath, with how many steps the name covers and whether a
+// person's account was used, and how that is known.
+export function ActorSummary({
+  inspection,
+}: {
+  inspection: Pick<JourneyInspection, 'journey' | 'attribution'>;
+}) {
+  const { actor } = inspection.journey;
   const name = actorName(actor);
   // A person is never named; any other kind but unknown says what it is.
   const named =
     actor.kind === 'unknown' ? copy.unknownClient : copy.actor(actor.kind);
   // A verified person's own account goes without saying.
   const verifiedPerson = actor.kind === 'person' && actor.basis === 'verified';
+  const covered = namedSteps(inspection);
+  const maybeSignedIn = inspection.attribution?.signedIn === 'inferred';
   const beneath = [
     ...(actor.name === null ? [] : [named]),
-    ...(actor.signedIn && !verifiedPerson ? [copy.signedIn] : []),
+    ...(covered === null ? [] : [covered]),
+    ...(actor.signedIn && !maybeSignedIn && !verifiedPerson
+      ? [copy.signedIn]
+      : []),
+    ...(maybeSignedIn ? [copy.maybeSignedIn] : []),
   ];
   return (
     <span className="flex min-w-0 flex-col gap-0.5">
@@ -129,11 +144,46 @@ export function ActorSummary({ actor }: { actor: JourneyActor }) {
             <span key={part} className="inline-flex items-center gap-x-1.5">
               {index > 0 ? <MetaSeparator /> : null}
               {part}
+              {part === copy.maybeSignedIn ? (
+                <InfoTip label={aboutLabel(part)}>
+                  {copy.maybeSignedInHint}
+                </InfoTip>
+              ) : null}
             </span>
           ))}
         </span>
       ) : null}
     </span>
+  );
+}
+
+// More would bury the journey's own name; the rest are counted.
+const OTHERS_SHOWN = 3;
+
+// The agents seen only on steps a guess joined, on one line.
+export function OthersSeen({
+  inspection,
+}: {
+  inspection: Pick<JourneyInspection, 'journey' | 'attribution'>;
+}) {
+  const others = othersSeen(inspection);
+  if (others.length === 0) return null;
+  const shown = others
+    .slice(0, OTHERS_SHOWN)
+    .map(({ name, again, steps }) =>
+      inspectionCopy.otherAgent(name, again, steps),
+    );
+  const more = others.length - shown.length;
+  return (
+    <p className="text-xs text-muted-foreground">
+      {inspectionCopy.alsoSeen(inspection.journey.actor.name !== null)}{' '}
+      <span className="text-foreground">
+        {[
+          ...shown,
+          ...(more > 0 ? [inspectionCopy.moreAgents(more)] : []),
+        ].join('; ')}
+      </span>
+    </p>
   );
 }
 

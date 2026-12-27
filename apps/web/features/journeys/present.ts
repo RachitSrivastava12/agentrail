@@ -13,6 +13,42 @@ export function actorName(actor: JourneyActor) {
   );
 }
 
+// How many steps the journey's name covers, where not all: only those proven
+// to its anchor. Nothing where it has no name, or where an API from before the
+// attribution did not say.
+export function namedSteps({
+  journey,
+  attribution,
+}: Pick<JourneyInspection, 'journey' | 'attribution'>): string | null {
+  if (
+    attribution === undefined ||
+    journey.actor.name === null ||
+    attribution.steps === journey.steps
+  )
+    return null;
+  return copy.onSteps(attribution.steps, journey.steps);
+}
+
+export type SeenAgent = { name: string; again: boolean; steps: number };
+
+// The agents named only on inferred steps, each name once whatever it is known
+// by, the most steps first. `again` where the journey itself goes by it.
+export function othersSeen({
+  journey,
+  attribution,
+}: Pick<JourneyInspection, 'journey' | 'attribution'>): SeenAgent[] {
+  const steps = new Map<string, number>();
+  for (const other of attribution?.otherAgents ?? [])
+    steps.set(other.name, (steps.get(other.name) ?? 0) + other.steps);
+  return [...steps]
+    .map(([name, count]) => ({
+      name,
+      again: name === journey.actor.name || name === journey.harness,
+      steps: count,
+    }))
+    .sort((a, b) => b.steps - a.steps);
+}
+
 // The page or call the journey started on, as the list shows it.
 export function entryText(entry: Journey['entry']) {
   if (entry.http === null) return copy.kindLabel(entry.kind, entry.surface);

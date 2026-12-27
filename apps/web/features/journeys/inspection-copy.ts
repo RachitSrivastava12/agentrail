@@ -153,6 +153,12 @@ export const inspectionCopy = {
   anchorPlacement:
     'This event anchors the journey. Its placement is evaluated separately.',
   guess: 'A guess from timing and fingerprint. It can be wrong.',
+  // Who else took the journey's steps. `again` is the journey's own name.
+  alsoSeen: (named: boolean) =>
+    named ? 'Also seen on inferred steps:' : 'Seen on inferred steps:',
+  otherAgent: (name: string, again: boolean, steps: number) =>
+    `${name}${again ? ' again' : ''}, on ${counted(steps, 'step', 'steps')}`,
+  moreAgents: (count: number) => `and ${count.toLocaleString()} more`,
   provenLine: 'Proof',
   inferredLine: 'Inferred',
   conditionalLine: 'Conditional',
