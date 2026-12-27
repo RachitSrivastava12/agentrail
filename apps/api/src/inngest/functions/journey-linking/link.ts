@@ -5,6 +5,7 @@ import { withDatabaseErrorTranslation } from '../../../errors/database-error.js'
 import {
   JOURNEY_EVENTS_ARRIVED,
   JOURNEY_LINKING_CONTINUATION,
+  JOURNEY_LINKING_RECHECK,
   JourneyLinkRefusedError,
   journeyEventsArrivedSchema,
   journeyLinkingContinuationSchema,
@@ -31,7 +32,7 @@ const LINKING_BUDGET: LinkingBudget = { maxSteps: 32, maxWorkMs: 5 * 60_000 };
 // Keep shorter collection opt-in until incremental replay matches whole-window linking.
 export const DEFAULT_LINKING_ARRIVAL_WINDOW: TimeStr = '1m';
 const WORKSPACE_KEY = 'event.data.workspaceId';
-/** How long after an arrival run its re-check starts: past the run's own end. */
+/** How long after a run its re-check starts: past the run's own end. */
 const RECHECK_DELAY_MS = 10_000;
 
 type StoredOutcome = Extract<LinkOutcome, { kind: 'linked' | 'skipped' }>;
@@ -78,10 +79,10 @@ function leftCalls(
  * an attempt named turns out to be gone, the next starts from the normal size.
  *
  * A wake that arrives while an arrival run is live is skipped, and its call
- * may have come after that run last read the ledger. So an arrival run that
- * hands over to no continuation ends by asking for one re-check, a continuation
- * that starts once the run is over. A continuation asks for none: a quiet
- * workspace would otherwise re-check for ever.
+ * may have come after the ledger was last read. So every run that ends the
+ * work, a continuation too, asks for one re-check (`recheck.ts`), which wakes
+ * the workspace again if a call still waits. A run that hands over asks for
+ * none: its calls are a known backlog, and the chain's last run asks.
  *
  * Environment-scoped `concurrency` is shared by both triggers, with a global
  * admission cap, `capacity` (`RAW_LINK_CAPACITY`): how many workspaces link at
@@ -207,13 +208,15 @@ function createLinkingFunction(
             );
         }
         // The run's last step, and Inngest starts it at `ts`: a wake skipped
-        // between this send and the end of the run is covered too.
-        if (fromArrival && outcome !== 'continued')
+        // between this send and the end of the run is covered too. No event
+        // id: a send whose answer was lost is made again after a backoff that
+        // can outlast the first re-check, and Inngest would drop the second
+        // though wakes were skipped in between. Asking twice is harmless.
+        if (outcome !== 'continued')
           await step.sendEvent('recheck-linking', {
-            id: `journey-linking-recheck-${runId}`,
-            name: JOURNEY_LINKING_CONTINUATION,
+            name: JOURNEY_LINKING_RECHECK,
             ts: Date.now() + RECHECK_DELAY_MS,
-            data: { schemaVersion: 1, orgId, workspaceId, attempt: null },
+            data: { schemaVersion: 1, orgId, workspaceId },
           });
         return { outcome, runs };
       };

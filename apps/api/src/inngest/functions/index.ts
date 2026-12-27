@@ -1005,6 +1005,7 @@ import {
   createJourneyLinkingFunction,
   createJourneyLinkingContinuationFunction,
 } from './journey-linking/link.js';
+import { createJourneyLinkingRecheckFunction } from './journey-linking/recheck.js';
 import { createJourneyLinkingSweepFunction } from './journey-linking/sweep.js';
 import { createRawRetentionService } from '../../modules/raw-retention/index.js';
 import type { QueueBacklogProbe } from '../../ports/queue-backlog-probe.js';
@@ -1176,6 +1177,7 @@ export function createJourneyLinkingFunctions(input: {
       undefined,
       input.alertsDue,
     ),
+    createJourneyLinkingRecheckFunction(input.inngest, linking),
     createJourneyLinkingSweepFunction(input.inngest, linking, input.telemetry),
     createJourneyLinkingRelabelFunction(input.inngest, relabel),
     createJourneyLinkingRelabelAllFunction(input.inngest, relabel),

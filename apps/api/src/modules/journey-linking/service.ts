@@ -234,14 +234,21 @@ export interface JourneyLinkingService {
    * after one that stored anything starts from the normal size again.
    */
   link(scope: WorkspaceScope, attempt?: LinkAttempt): Promise<LinkOutcome>;
+  /**
+   * Whether `link` would find a call: false exactly where it would answer
+   * `up-to-date` or `workspace-gone`, by the same reads. A run is asked for on
+   * this answer and asks again when it ends, so one that said yes where `link`
+   * finds nothing would have the two wake each other for ever.
+   */
+  hasCallsToLink(scope: WorkspaceScope): Promise<boolean>;
   /** Workspaces with a call no run has linked, across tenants, a page at a time. */
   pendingWorkspaces(page: WorkspacePage): Promise<WorkspaceScope[]>;
   /**
    * Of these workspaces, in the order given, those stalled since `since`:
    * holding work a run could take that was received at or before it, and
    * having stored no run that started since. A quiet workspace's call that
-   * has not waited that long yet is not a stall: its debounced run may not
-   * have come. The sweep's check, over the scopes it found pending.
+   * has not waited that long yet is not a stall: its run may not have come
+   * yet. The sweep's check, over the scopes it found pending.
    */
   workspacesStalledSince(
     scopes: readonly WorkspaceScope[],
@@ -1884,6 +1891,13 @@ export function createJourneyLinkingService(deps: {
         });
       }
       return { ...linked, ...timings, ...phasesOf(phases) };
+    },
+
+    async hasCallsToLink(scope) {
+      return (
+        (await findLiveWorkspaceLinking(db, scope)) !== null &&
+        (await hasPendingCalls(db, scope))
+      );
     },
 
     async pendingWorkspaces(page) {

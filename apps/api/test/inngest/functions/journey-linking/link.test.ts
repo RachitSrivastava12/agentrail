@@ -28,8 +28,12 @@ const SCOPE: WorkspaceScope = {
   workspaceId: '019a0000-0000-7000-8000-0000000000b1',
 };
 
-/** The re-check an arrival run asks for as it ends. */
+/** The re-check a run asks for as it ends, unless it hands over. */
 const RECHECK = {
+  name: 'journey-linking/recheck.requested',
+  data: { schemaVersion: 1, ...SCOPE },
+};
+const CONTINUATION = {
   name: 'journey-linking/continuation.requested',
   data: { schemaVersion: 1, ...SCOPE, attempt: null },
 };
@@ -37,7 +41,7 @@ const RECHECK = {
 // Inngest normally completes the sleep before calling the next step.
 const COLLECTED_ARRIVALS = { id: 'collect-arrivals', handler: () => null };
 
-/** Every arrival run sends an event as it ends, which this client accepts. */
+/** Every linking run sends an event as it ends, which this client accepts. */
 function inngest(logger = pino({ enabled: false })) {
   return new Inngest({
     id: 'journey-linking-test',
@@ -117,6 +121,8 @@ function service(
         throw new Error('asked to link once too often');
       return Promise.resolve(outcome);
     },
+    hasCallsToLink: () =>
+      Promise.reject(new Error('a linking run asks no re-check question')),
     pendingWorkspaces: (page: WorkspacePage) => {
       asked.push(page);
       return Promise.resolve(pages.shift() ?? []);
@@ -241,7 +247,9 @@ describe("the linking job's admission", () => {
   });
 
   // Fails if someone ignores a custom arrivalWindow in createJourneyLinkingFunction
-  // or createJourneyLinkingFunctions, reintroduces debounce, or drops singleton skip.
+  // or createJourneyLinkingFunctions, reintroduces debounce, drops singleton
+  // skip, or leaves the re-check out of the bundle: nothing would answer the
+  // event every run ends with.
   it('forwards a custom arrivalWindow through createJourneyLinkingFunction and createJourneyLinkingFunctions while keeping fixed-window admission', async () => {
     const recordSleep = async (
       fn: InngestFunction.Any,
@@ -313,6 +321,8 @@ describe("the linking job's admission", () => {
     });
     const bundledLink = findById(customBundle, 'journey-linking-link');
     const bundledContinue = findById(customBundle, 'journey-linking-continue');
+    const bundledRecheck = findById(customBundle, 'journey-linking-recheck');
+    expect(bundledRecheck.opts.triggers).toEqual([{ event: RECHECK.name }]);
 
     expect(bundledLink.opts.debounce).toBeUndefined();
     expect(bundledLink.opts.throttle).toBeUndefined();
@@ -555,7 +565,7 @@ describe('the linking job, through Inngest', () => {
       { kind: 'whole', maxCalls: 1 },
       undefined,
     ]);
-    expect(sent).toEqual([]);
+    expect(sent).toMatchObject([RECHECK]);
   });
 
   // Fails if someone names every stretch's step alike: a retry after a
@@ -817,9 +827,10 @@ function sweepRun(
   return { run, sent, events, checkIns };
 }
 
-describe('the re-check after an arrival run', () => {
+describe('asking for a re-check as a run ends', () => {
   const NOW = Date.parse('2026-11-28T09:30:00.000Z');
-  const RUN_ID = 'arrival-run';
+  const RUN_ID = 'ending-run';
+  const ALERTS = duePassEventOf(SCOPE, new Date(NOW));
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -861,7 +872,7 @@ describe('the re-check after an arrival run', () => {
               name: 'journey-linking/events.arrived',
               data: { schemaVersion: 1, ...SCOPE },
             }
-          : RECHECK,
+          : CONTINUATION,
       ],
       steps: from === 'arrival' ? [COLLECTED_ARRIVALS] : [],
     });
@@ -869,60 +880,49 @@ describe('the re-check after an arrival run', () => {
     return sent;
   }
 
-  const skipped: LinkOutcome = {
-    kind: 'skipped',
-    runId: 'r1',
-    refusal: 'duplicate-span',
-    hasMoreCalls: false,
-    readLinkMs: 1,
-    writeTxMs: 1,
-  };
-  const ALERTS = duePassEventOf(SCOPE, new Date(NOW));
-
-  // Fails if someone drops the re-check, or asks for it only where a run was
-  // stored: a call whose wake this run's singleton skipped would wait for the
-  // sweep. Fails too if someone sends it before the run's last step or with no
-  // delay (a wake skipped as the run ends would come after the re-check read
-  // the ledger), or without an id a retried send repeats.
-  it.each<{ outcome: LinkOutcome; before: unknown[] }>([
-    { outcome: linked('r1', false), before: [ALERTS] },
-    { outcome: skipped, before: [ALERTS] },
-    { outcome: { kind: 'up-to-date' }, before: [] },
-    { outcome: { kind: 'workspace-gone' }, before: [] },
+  // Fails if someone drops the re-check, asks for it only where a run was
+  // stored, or only from an arrival run (a wake skipped while the chain's
+  // last run was finishing would wait for the sweep). Fails too if someone
+  // sends it before the run's last step or with no delay: a wake skipped as
+  // the run ends would come after the re-check had looked.
+  it.each<{
+    from: 'arrival' | 'continuation';
+    outcome: LinkOutcome;
+    before: unknown[];
+  }>([
+    { from: 'arrival', outcome: linked('r1', false), before: [ALERTS] },
+    { from: 'arrival', outcome: { kind: 'up-to-date' }, before: [] },
+    { from: 'continuation', outcome: linked('r1', false), before: [ALERTS] },
   ])(
-    'is asked for last, to start ten seconds on, when the run ends $outcome.kind',
-    async ({ outcome, before }) => {
-      expect(await run('arrival', outcome)).toMatchObject([
+    'asks last, for ten seconds on, when the $from ends $outcome.kind',
+    async ({ from, outcome, before }) => {
+      expect(await run(from, outcome)).toMatchObject([
         ...before,
-        {
-          ...RECHECK,
-          id: `journey-linking-recheck-${RUN_ID}`,
-          ts: NOW + 10_000,
-        },
+        { ...RECHECK, ts: NOW + 10_000 },
       ]);
     },
   );
 
-  // Fails if someone lets a continuation ask for one: a re-check is a
-  // continuation, so a quiet workspace would re-check itself for ever.
-  it.each<{ outcome: LinkOutcome; sent: unknown[] }>([
-    { outcome: { kind: 'up-to-date' }, sent: [] },
-    { outcome: linked('r1', false), sent: [ALERTS] },
-  ])(
-    'is never asked for by a continuation that ends $outcome.kind',
-    async ({ outcome, sent }) => {
-      expect(await run('continuation', outcome)).toMatchObject(sent);
+  // Fails if someone gives the re-check an event id, as the hand-over has:
+  // a send made again after its answer was lost would be dropped as a
+  // duplicate, though wakes were skipped since the first.
+  it('names no event id, so a repeated send is not dropped', async () => {
+    const [recheck] = await run('arrival', { kind: 'up-to-date' });
+    expect(recheck).toMatchObject(RECHECK);
+    expect(recheck).not.toHaveProperty('id');
+  });
+
+  // Fails if someone asks for one as well as handing over: its calls are a
+  // known backlog, so the wake would start an arrival run beside the chain.
+  it.each(['arrival', 'continuation'] as const)(
+    'asks for none when the %s hands over',
+    async (from) => {
+      expect(await run(from, linked('r1', true))).toMatchObject([
+        { ...CONTINUATION, id: `journey-linking-continue-${RUN_ID}` },
+        ALERTS,
+      ]);
     },
   );
-
-  // Fails if someone asks for one as well as handing over: the continuation
-  // already reads the ledger again, so every long backlog would link twice.
-  it('is not asked for by a run that hands over to a continuation', async () => {
-    expect(await run('arrival', linked('r1', true))).toMatchObject([
-      { ...RECHECK, id: `journey-linking-continue-${RUN_ID}` },
-      ALERTS,
-    ]);
-  });
 });
 
 describe('the linking sweep, through Inngest', () => {
@@ -1052,10 +1052,7 @@ describe('scheduling alerts after linking', () => {
         continuation,
       );
       expect(nextDueAt).toHaveBeenCalledWith(SCOPE);
-      expect(sent).toMatchObject([
-        duePassEventOf(SCOPE, due),
-        ...(continuation ? [] : [RECHECK]),
-      ]);
+      expect(sent).toMatchObject([duePassEventOf(SCOPE, due), RECHECK]);
     },
   );
 
@@ -1067,7 +1064,7 @@ describe('scheduling alerts after linking', () => {
   });
 
   // Fails if a missing deadline is turned into an immediate pass.
-  it('sends nothing when no journey is due', async () => {
+  it('asks for no pass when no journey is due', async () => {
     const { sent, nextDueAt } = await run(linked('r1', false), null);
     expect(nextDueAt).toHaveBeenCalledWith(SCOPE);
     expect(sent).toMatchObject([RECHECK]);
