@@ -161,7 +161,7 @@ function guessingEngine(): LinkingEngine {
     link: async (request) => {
       const outcome = await engine.link(request);
       if (outcome.kind !== 'linked') return outcome;
-      const [first, second] = outcome.linkage.journeys;
+      const [first, second, ...rest] = outcome.linkage.journeys;
       if (first === undefined || second === undefined)
         throw new Error('The guess needs two journeys.');
       const guess: Link = {
@@ -197,10 +197,11 @@ function guessingEngine(): LinkingEngine {
                 edges: [...first.order.edges, ...second.order.edges],
               },
             },
+            ...rest,
           ],
         },
         behaviours: outcome.behaviours.filter(
-          (read) => read.journeyId === first.id,
+          (read) => read.journeyId !== second.id,
         ),
       };
     },
@@ -361,7 +362,7 @@ describe('the linking job on Core’s journey linker', () => {
   // Fails if someone stops reading a guessed journey's stored detail and
   // events for its page, sends the page's new field to a reader that did not
   // ask (an older web app parses strictly and would refuse the journey), or
-  // reads the whole journey for that reader.
+  // reads the whole journey for that reader, or one of proven steps alone.
   it('names the agent a guess brought into a journey, to a reader that asks', async () => {
     await withApiDatabaseTestFixture(async ({ runtime }) => {
       const { graph, scope, send, linking } = await workspace(
@@ -375,7 +376,9 @@ describe('the linking job on Core’s journey linker', () => {
       await send([
         edgeEvent('a-1', at, 'session-a', claude),
         edgeEvent('b-1', at + 1_000, 'session-b', codex),
-        edgeEvent('b-2', at + 2_000, 'session-b', codex),
+        edgeEvent('b-2', at + 2_000, 'session-b', 'Mozilla/5.0'),
+        edgeEvent('c-1', at + 3_000, 'session-c', codex),
+        edgeEvent('c-2', at + 4_000, 'session-c', codex),
       ]);
       await linking.link(scope);
 
@@ -400,9 +403,12 @@ describe('the linking job on Core’s journey linker', () => {
           },
         }),
       });
-      const read = async (headers: Record<string, string>) => {
+      const read = async (
+        headers: Record<string, string>,
+        journeyId = 'journey:a-1',
+      ) => {
         const response = await app.inject({
-          url: `/v1/workspaces/${scope.workspaceId}/journeys/journey:a-1/inspection`,
+          url: `/v1/workspaces/${scope.workspaceId}/journeys/${journeyId}/inspection`,
           headers,
         });
         return journeyInspectionSchema.parse(response.json());
@@ -416,10 +422,20 @@ describe('the linking job on Core’s journey linker', () => {
           inferred: 2,
         });
         expect(asked.attribution).toEqual({
+          steps: 1,
           otherAgents: [{ name: 'Codex', basis: 'declared', steps: 2 }],
           signedIn: null,
         });
         expect(await read({})).not.toHaveProperty('attribution');
+        const whole = await read(
+          { [JOURNEY_ATTRIBUTION_HEADER]: 'true' },
+          'journey:c-1',
+        );
+        expect(whole.attribution).toEqual({
+          steps: 2,
+          otherAgents: [],
+          signedIn: null,
+        });
         expect(readWhole).toEqual(['journey:a-1']);
       } finally {
         await app.close();

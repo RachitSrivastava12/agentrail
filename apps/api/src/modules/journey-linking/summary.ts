@@ -112,11 +112,12 @@ export function summaryOf(
 
 /**
  * What the journey's own name does not say, as it covers only the steps
- * proven to its anchor: the agents its other proven groups name, each group
- * named by the same rules from its own steps, and whether its sign-in
- * (`signedIn`, its row's) is on a step proven to its anchor. Groups of one
- * name and basis are counted together. The engine read the wire of the
- * anchor's group alone, so the others are named without it.
+ * proven to its anchor: how many those are, whatever their state; the agents
+ * its other proven groups name, each group named by the same rules from its
+ * own steps; and whether its sign-in (`signedIn`, its row's) is on a step
+ * proven to its anchor. Groups of one name and basis are counted together.
+ * The engine read the wire of the anchor's group alone, so the others are
+ * named without it.
  */
 export function attributionOf(
   detail: LinkedJourneyDetail,
@@ -125,14 +126,18 @@ export function attributionOf(
 ): JourneyAttribution {
   const stepOf = stepReaderOf(detail);
   const { eventId: anchor } = detail.journey.anchor;
+  const groups = provenGroupsOf(detail.journey, detail.links);
+  const own = groups.find((group) => group.includes(anchor));
+  if (own === undefined)
+    throw new InconsistentLinkageError(
+      'A stored journey does not hold its anchor.',
+    );
+  const signInProven =
+    signedIn && signedInOf(eventsUnder(own, eventById).map(stepOf));
   const others = new Map<string, JourneyAttribution['otherAgents'][number]>();
-  let signIn: JourneyAttribution['signedIn'] = signedIn ? 'inferred' : null;
-  for (const group of provenGroupsOf(detail.journey, detail.links)) {
+  for (const group of groups) {
+    if (group === own) continue;
     const steps = eventsUnder(group, eventById).map(stepOf);
-    if (group.includes(anchor)) {
-      if (signedIn && signedInOf(steps)) signIn = 'proven';
-      continue;
-    }
     const named = namedAgentOf(identityOf(steps, NO_BEHAVIOUR, steps));
     if (named === null) continue;
     const key = JSON.stringify([named.name, named.basis]);
@@ -140,5 +145,9 @@ export function attributionOf(
     if (held === undefined) others.set(key, { ...named, steps: steps.length });
     else held.steps += steps.length;
   }
-  return { otherAgents: [...others.values()], signedIn: signIn };
+  return {
+    steps: own.length,
+    otherAgents: [...others.values()],
+    signedIn: signedIn ? (signInProven ? 'proven' : 'inferred') : null,
+  };
 }
