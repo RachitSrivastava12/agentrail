@@ -126,13 +126,11 @@ function joinKeySha256(key: string): string {
   return createHash('sha256').update(key, 'utf8').digest('hex');
 }
 
-/** The traces of the requests these steps are part of; a browser's step is no part of one. */
-function requestTracesOf(events: readonly LinkageEvent[]): Set<string> {
+/** The traces these steps are in. */
+function tracesOf(events: readonly LinkageEvent[]): Set<string> {
   return new Set(
     events.flatMap((event) =>
-      event.surface === 'browser' || event.span === null
-        ? []
-        : [event.span.traceId],
+      event.span === null ? [] : [event.span.traceId],
     ),
   );
 }
@@ -986,35 +984,41 @@ export function createJourneyLinkingService(deps: {
     return [...new Set([...byKey, ...beyondKeys].map((row) => row.id))];
   }
 
-  /**
-   * Of these traces, those a crawler opened, less any an open journey holds:
-   * an earlier run linked a step of that request, so the rest joins it.
-   */
-  async function crawledTraces(
+  /** Of these traces, those a crawler opened near this stretch's calls. */
+  async function openedByCrawlers(
     read: ReadContext,
     scope: WorkspaceScope,
-    input: {
-      readonly segment: readonly PendingCall[];
-      readonly settledBefore: Date;
-      readonly traceIds: readonly string[];
-    },
+    segment: readonly PendingCall[],
+    traceIds: readonly string[],
   ): Promise<Set<string>> {
-    if (input.traceIds.length === 0) return new Set();
-    const received = input.segment.map((call) => call.received_at.getTime());
-    const opened = await read.raw.crawlerTraces(scope, {
-      traceIds: input.traceIds,
+    if (traceIds.length === 0) return new Set();
+    const received = segment.map((call) => call.received_at.getTime());
+    return read.raw.crawlerTraces(scope, {
+      traceIds,
       receivedFrom: new Date(Math.min(...received) - REQUEST_HALVES_APART_MS),
       receivedTo: new Date(Math.max(...received) + REQUEST_HALVES_APART_MS),
     });
+  }
+
+  /**
+   * Of these traces, those no open journey holds. A journey that holds one
+   * has a step of it from an earlier run, and what comes later joins it.
+   */
+  async function heldByNoJourney(
+    read: ReadContext,
+    scope: WorkspaceScope,
+    settledBefore: Date,
+    traceIds: ReadonlySet<string>,
+  ): Promise<Set<string>> {
     const byKey = new Map(
-      [...opened].map((traceId) => [
+      [...traceIds].map((traceId) => [
         joinKeySha256(`trace:${traceId}`),
         traceId,
       ]),
     );
     const held = await findKeysOfOpenJourneys(read.executor, {
       ...scope,
-      settledBefore: input.settledBefore,
+      settledBefore,
       keySha256s: [...byKey.keys()],
     });
     for (const row of held) byKey.delete(row.key_sha256);
@@ -1024,8 +1028,8 @@ export function createJourneyLinkingService(deps: {
   /**
    * The events without a crawler's visits: neither the edge's step nor, once
    * that is dropped, the app server's steps of the same request. With them
-   * go the traces no step of this run is left in, whose telemetry says
-   * nothing of a journey.
+   * go the traces no step of this run and no open journey is left in, whose
+   * telemetry says nothing of a journey.
    */
   async function withoutCrawlerVisits(
     read: ReadContext,
@@ -1042,9 +1046,12 @@ export function createJourneyLinkingService(deps: {
     for (const event of input.events)
       (rawCrawlerOf(event) === '' ? linkable : visits).push(event);
     // A request this run links by another of its steps keeps the rest: by
-    // the edge's, or by one that shows its caller, on any surface.
-    const linkedAnyway = requestTracesOf(
-      linkable.filter((event) => traceDeciding(event) === null),
+    // the edge's, or by one that shows its caller, on any surface. A
+    // browser's step is no part of the request, and keeps none of it.
+    const linkedAnyway = tracesOf(
+      linkable.filter(
+        (event) => event.surface !== 'browser' && traceDeciding(event) === null,
+      ),
     );
     // A span may come a call before its step, or after: its trace is asked
     // for as the step's is. A log outside any trace has none to ask for.
@@ -1055,24 +1062,29 @@ export function createJourneyLinkingService(deps: {
       (traceId): traceId is string =>
         traceId !== null && traceId !== '' && !linkedAnyway.has(traceId),
     );
-    const crawled = await crawledTraces(read, scope, {
-      ...input,
-      traceIds: [...new Set(undecided)],
-    });
+    const opened = await openedByCrawlers(read, scope, input.segment, [
+      ...new Set(undecided),
+    ]);
+    const droppedTraces = await heldByNoJourney(
+      read,
+      scope,
+      input.settledBefore,
+      new Set([...opened, ...tracesOf(visits)]),
+    );
     const newEvents = linkable.filter((event) => {
       const traceId = traceDeciding(event);
-      return traceId === null || !crawled.has(traceId);
+      return (
+        traceId === null || !opened.has(traceId) || !droppedTraces.has(traceId)
+      );
     });
-    const linked = requestTracesOf(newEvents);
+    // The run reads a kept step's trace, a browser's too, so its telemetry
+    // stays with it.
+    for (const traceId of tracesOf(newEvents)) droppedTraces.delete(traceId);
     return {
       newEvents,
       crawlerEvents: visits.length,
       crawlerServerEvents: linkable.length - newEvents.length,
-      droppedTraces: new Set(
-        [...crawled, ...requestTracesOf(visits)].filter(
-          (traceId) => !linked.has(traceId),
-        ),
-      ),
+      droppedTraces,
     };
   }
 

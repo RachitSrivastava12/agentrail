@@ -22,7 +22,10 @@ import {
 } from '../../src/ports/database-hooks.js';
 import type { RawEventStore } from '../../src/ports/raw-event-store.js';
 import type { RawPipelineMode } from '../../src/ports/raw-pipeline.js';
-import { insertActiveOrganizationGraph } from '../support/auth-tenancy-builders.js';
+import {
+  insertActiveOrganizationGraph,
+  workspaceBuilder,
+} from '../support/auth-tenancy-builders.js';
 import { withApiDatabaseTestFixture } from '../support/database.js';
 import { pairedEvent } from '../support/journey-paired-fixture.js';
 import {
@@ -145,26 +148,49 @@ function rawReaderOf(crawlerTraces: RawEventStore['crawlerTraces']) {
   };
 }
 
+/** A new organization's workspace. */
+async function newWorkspace(core: Core, name: string) {
+  const graph = await insertActiveOrganizationGraph(core.db, {
+    userExternalAuthId: `crawler-requests-${name}`,
+    orgExternalAuthId: `crawler-requests-${name}-org`,
+  });
+  return {
+    scope: { orgId: graph.organization.id, workspaceId: graph.workspace.id },
+    userId: graph.user.id,
+  };
+}
+
+/** Another workspace of that one's organization. */
+async function workspaceBeside(
+  core: Core,
+  one: Awaited<ReturnType<typeof newWorkspace>>,
+) {
+  const { orgId } = one.scope;
+  const workspace = await workspaceBuilder({
+    orgId,
+    createdBy: one.userId,
+  }).insert(core.db);
+  return { ...one, scope: { orgId, workspaceId: workspace.id } };
+}
+
 /** A workspace in this mode, what it is sent, and what its runs do. */
 async function workspaceIn(
   core: Core,
   mode: RawPipelineMode,
   name: string = mode,
+  beside?: Awaited<ReturnType<typeof newWorkspace>>,
 ) {
-  const graph = await insertActiveOrganizationGraph(core.db, {
-    userExternalAuthId: `crawler-requests-${name}`,
-    orgExternalAuthId: `crawler-requests-${name}-org`,
-  });
-  const scope = {
-    orgId: graph.organization.id,
-    workspaceId: graph.workspace.id,
-  };
+  const inserted =
+    beside === undefined
+      ? await newWorkspace(core, name)
+      : await workspaceBeside(core, beside);
+  const { scope, userId } = inserted;
   const source = await insertSource(core.db, {
     ...scope,
     kind: 'edge',
     label: 'www edge',
     ...storedSecret('edge', `ajs_${name.padEnd(43, 'x')}`),
-    createdBy: graph.user.id,
+    createdBy: userId,
     now: NOW,
   });
   await sql`
@@ -198,6 +224,7 @@ async function workspaceIn(
     );
   };
   return {
+    inserted,
     scope,
     asked,
     /** Sends these events in one call, received then. */
@@ -388,15 +415,23 @@ describe("a crawler's request, once its edge step is dropped", () => {
 
   // Fails if a run that finds a trace a crawler opened drops the rest of a
   // request an earlier run linked, since that step alone showed its caller:
-  // or keeps a crawler's for a journey of another workspace.
+  // or keeps a crawler's for a journey of another workspace, here one of the
+  // same organization. The organization's own filter cannot be seen to work:
+  // no two organizations share a workspace's id.
   it('keeps the rest of a request an open journey holds', async () => {
     await withCore(async (core) => {
-      const neighbour = await workspaceIn(core, 'clickhouse', 'neighbour');
+      const workspace = await workspaceIn(core, 'clickhouse');
+      const neighbour = await workspaceIn(
+        core,
+        'clickhouse',
+        'neighbour',
+        workspace.inserted,
+      );
+      expect(neighbour.scope.orgId).toBe(workspace.scope.orgId);
       await neighbour.send([
         appStep('theirs', crawled, 'node', { principal: user }),
       ]);
       await neighbour.link();
-      const workspace = await workspaceIn(core, 'clickhouse');
       await workspace.send([
         appStep('signed-in', signedIn, 'node', { principal: user }),
       ]);
@@ -416,12 +451,80 @@ describe("a crawler's request, once its edge step is dropped", () => {
     });
   });
 
+  // Fails if the edge's half of a request, stored after a run linked the app
+  // server's, takes the request's later telemetry with it: the journey would
+  // lose those records for good, since their work is marked linked unread.
+  it('reads the later telemetry of a request an open journey holds', async () => {
+    await withCore(async (core) => {
+      const workspace = await workspaceIn(core, 'clickhouse');
+      const step = appStep('signed-in', signedIn, CRAWLER, { principal: user });
+      await workspace.sendOtlp([step], [spanOf(step)]);
+      await workspace.link();
+      const half = appStep('late-edge', signedIn, CRAWLER, { surface: 'edge' });
+      const query = {
+        ...spanOf(appStep('its-query', signedIn, 'node')),
+        parentSpanId: step.span!.spanId,
+        entryEventId: null,
+      };
+      await workspace.send([
+        { ...half, span: { ...half.span!, parentSpanId: null } },
+        appStep('behind-proxy', proxied, 'node'),
+      ]);
+      await workspace.sendOtlp(
+        [],
+        [query],
+        [{ ...LOG, traceId: signedIn, spanId: query.spanId }],
+      );
+      expect(
+        await workspace.link(undefined, { telemetrySpansPerRun: 0 }),
+      ).toMatchObject({ kind: 'linked', newEvents: 1 });
+      expect(await workspace.pending()).toEqual({
+        calls: [],
+        traces: [signedIn],
+      });
+      expect(await workspace.link()).toMatchObject({ kind: 'linked' });
+      expect(await workspace.lastRun()).toMatchObject({
+        logs: [{ eventId: 'signed-in', spanId: query.spanId }],
+        diagnostics: [],
+      });
+      expect(await workspace.pending()).toEqual({ calls: [], traces: [] });
+      expect([...(await workspace.linked()).keys()]).toEqual([
+        'behind-proxy',
+        'signed-in',
+      ]);
+    });
+  });
+
+  // Fails if a run marks a trace's telemetry linked while a step it keeps is
+  // in that trace, though a browser's: the run reads the trace for that step,
+  // and one with no room for it must leave it to the next.
+  it("keeps the telemetry of a trace a browser's step is in", async () => {
+    await withCore(async (core) => {
+      const workspace = await workspaceIn(core, 'clickhouse');
+      const visit = appStep('visit', crawled, CRAWLER);
+      const page = appStep('page', crawled, CRAWLER, { surface: 'browser' });
+      await workspace.sendOtlp([visit], [spanOf(visit)]);
+      await workspace.send([page]);
+      expect(
+        await workspace.link(undefined, { telemetrySpansPerRun: 0 }),
+      ).toMatchObject({ kind: 'linked', newEvents: 1 });
+      expect([...(await workspace.linked()).keys()]).toEqual(['page']);
+      expect(await workspace.pending()).toEqual({
+        calls: [],
+        traces: [crawled],
+      });
+      expect(await workspace.link()).toMatchObject({ kind: 'linked' });
+      expect(await workspace.pending()).toEqual({ calls: [], traces: [] });
+    });
+  });
+
   // Fails if a dropped request's telemetry is looked up, counted or read
   // again: it would spend the run's budget, which one span is here, before
   // the signed-in request's; or stay pending, for every later run to read;
-  // or leave a diagnostic, as the log outside any request does. Fails too if a span that came without its step is
-  // no longer asked about, or a log outside any trace is, whose empty trace
-  // every crawler's step without a span has.
+  // or leave a diagnostic, as the log outside any request does. Fails too if
+  // a span that came without its step is no longer asked about, or a log
+  // outside any trace is, whose empty trace every crawler's step without a
+  // span has.
   it("reads none of a dropped request's telemetry, and leaves none pending", async () => {
     await withCore(async (core) => {
       const workspace = await workspaceIn(core, 'clickhouse');
