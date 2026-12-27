@@ -304,6 +304,17 @@ function keysFromElsewhere(event: LinkageEvent, step: ActorStep): string[] {
   );
 }
 
+/** Whether a step shows who called, whatever its user agent says. */
+function showsItsCaller(event: LinkageEvent): boolean {
+  return (
+    event.principal !== null ||
+    event.registration !== null ||
+    event.cli != null ||
+    event.actor.client !== null ||
+    event.actor.signature?.outcome === 'verified'
+  );
+}
+
 /**
  * Only anonymous HTTP visits can be filtered before linking. Edge sessions
  * with no provenance retain the legacy assumption that the edge minted them.
@@ -314,11 +325,7 @@ export function rawCrawlerOf(event: LinkageEvent): string {
   const step = actorStepOf(event, null);
   if (
     (event.surface !== 'edge' && event.surface !== 'http') ||
-    event.principal !== null ||
-    event.registration !== null ||
-    event.cli != null ||
-    event.actor.client !== null ||
-    event.actor.signature?.outcome === 'verified' ||
+    showsItsCaller(event) ||
     keysFromElsewhere(event, step).length > 0
   )
     return '';
@@ -326,6 +333,23 @@ export function rawCrawlerOf(event: LinkageEvent): string {
   return crawler === null
     ? ''
     : (crawler.name ?? step.actor.verifiedBot?.category ?? '');
+}
+
+/**
+ * The trace that decides whether an app server's step is linked: the one
+ * whatever received the request first opened, where the step itself shows
+ * neither its caller nor a session. Such a step is the inside of that
+ * request, our server's own calls included, so it goes where the request
+ * goes. Null for every other step, which is judged by itself.
+ */
+export function traceDeciding(event: LinkageEvent): string | null {
+  return event.surface === 'http' &&
+    event.span !== null &&
+    event.span.parentSpanId !== null &&
+    event.session === null &&
+    !showsItsCaller(event)
+    ? event.span.traceId
+    : null;
 }
 
 /**
