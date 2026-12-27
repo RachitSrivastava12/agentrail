@@ -10,7 +10,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getSimulationExecutionComparison"],
+    "covers": [
+      "getSimulationExecutionComparison"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -55,7 +57,10 @@
           "maxLength": 200
         }
       },
-      "required": ["from", "to"],
+      "required": [
+        "from",
+        "to"
+      ],
       "additionalProperties": false
     }
   },
@@ -70,7 +75,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getSimulationCompetitorComparison"],
+    "covers": [
+      "getSimulationCompetitorComparison"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -109,7 +116,9 @@
           "maximum": 100
         }
       },
-      "required": ["from"],
+      "required": [
+        "from"
+      ],
       "additionalProperties": false
     }
   },
@@ -154,7 +163,11 @@
         "interval": {
           "description": "Analytics filter: interval. Dates apply to run endings; scenario versions have equal weight.",
           "type": "string",
-          "enum": ["day", "week", "month"]
+          "enum": [
+            "day",
+            "week",
+            "month"
+          ]
         },
         "workflowId": {
           "description": "Analytics filter: workflowId. Dates apply to run endings; scenario versions have equal weight.",
@@ -195,12 +208,19 @@
         "cohort": {
           "description": "Analytics filter: cohort. Dates apply to run endings; scenario versions have equal weight.",
           "type": "string",
-          "enum": ["not_named", "named", "head_to_head"]
+          "enum": [
+            "not_named",
+            "named",
+            "head_to_head"
+          ]
         },
         "mcpSetting": {
           "description": "Analytics filter: mcpSetting. Dates apply to run endings; scenario versions have equal weight.",
           "type": "string",
-          "enum": ["found", "preinstalled"]
+          "enum": [
+            "found",
+            "preinstalled"
+          ]
         },
         "statuses": {
           "description": "Analytics filter: statuses. Dates apply to run endings; scenario versions have equal weight.",
@@ -208,11 +228,18 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["finished", "failed", "timed_out", "interrupted"]
+            "enum": [
+              "finished",
+              "failed",
+              "timed_out",
+              "interrupted"
+            ]
           }
         }
       },
-      "required": ["from"],
+      "required": [
+        "from"
+      ],
       "additionalProperties": false
     }
   },
@@ -227,7 +254,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listSimulationAnalyticsRuns"],
+    "covers": [
+      "listSimulationAnalyticsRuns"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -252,7 +281,11 @@
         "interval": {
           "description": "Analytics metric selector or filter: interval.",
           "type": "string",
-          "enum": ["day", "week", "month"]
+          "enum": [
+            "day",
+            "week",
+            "month"
+          ]
         },
         "workflowId": {
           "description": "Analytics metric selector or filter: workflowId.",
@@ -293,12 +326,19 @@
         "cohort": {
           "description": "Analytics metric selector or filter: cohort.",
           "type": "string",
-          "enum": ["not_named", "named", "head_to_head"]
+          "enum": [
+            "not_named",
+            "named",
+            "head_to_head"
+          ]
         },
         "mcpSetting": {
           "description": "Analytics metric selector or filter: mcpSetting.",
           "type": "string",
-          "enum": ["found", "preinstalled"]
+          "enum": [
+            "found",
+            "preinstalled"
+          ]
         },
         "statuses": {
           "description": "Analytics metric selector or filter: statuses.",
@@ -306,7 +346,12 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["finished", "failed", "timed_out", "interrupted"]
+            "enum": [
+              "finished",
+              "failed",
+              "timed_out",
+              "interrupted"
+            ]
           }
         },
         "metric": {
@@ -336,7 +381,13 @@
           "default": "total",
           "description": "Analytics metric selector or filter: dimension.",
           "type": "string",
-          "enum": ["total", "workflow", "scenario", "agent_model", "product"]
+          "enum": [
+            "total",
+            "workflow",
+            "scenario",
+            "agent_model",
+            "product"
+          ]
         },
         "group": {
           "default": "none",
@@ -347,7 +398,10 @@
           "default": "current",
           "description": "Analytics metric selector or filter: series.",
           "type": "string",
-          "enum": ["current", "older"]
+          "enum": [
+            "current",
+            "older"
+          ]
         },
         "selection": {
           "default": "counted",
@@ -377,7 +431,10 @@
           "maximum": 100
         }
       },
-      "required": ["from", "metric"],
+      "required": [
+        "from",
+        "metric"
+      ],
       "additionalProperties": false
     }
   },
@@ -392,7 +449,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listSimulationAnalyticsReasons"],
+    "covers": [
+      "listSimulationAnalyticsReasons"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -417,7 +476,11 @@
         "interval": {
           "description": "Reason quote selector or analytics filter: interval.",
           "type": "string",
-          "enum": ["day", "week", "month"]
+          "enum": [
+            "day",
+            "week",
+            "month"
+          ]
         },
         "workflowId": {
           "description": "Reason quote selector or analytics filter: workflowId.",
@@ -460,12 +523,19 @@
         "cohort": {
           "description": "Reason quote selector or analytics filter: cohort.",
           "type": "string",
-          "enum": ["not_named", "named", "head_to_head"]
+          "enum": [
+            "not_named",
+            "named",
+            "head_to_head"
+          ]
         },
         "mcpSetting": {
           "description": "Reason quote selector or analytics filter: mcpSetting.",
           "type": "string",
-          "enum": ["found", "preinstalled"]
+          "enum": [
+            "found",
+            "preinstalled"
+          ]
         },
         "statuses": {
           "description": "Reason quote selector or analytics filter: statuses.",
@@ -473,12 +543,20 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["finished", "failed", "timed_out", "interrupted"]
+            "enum": [
+              "finished",
+              "failed",
+              "timed_out",
+              "interrupted"
+            ]
           }
         },
         "productKind": {
           "type": "string",
-          "enum": ["workspace_product", "competitor"],
+          "enum": [
+            "workspace_product",
+            "competitor"
+          ],
           "description": "Reason quote selector or analytics filter: productKind."
         },
         "product": {
@@ -509,7 +587,10 @@
           "maximum": 100
         }
       },
-      "required": ["from", "productKind"],
+      "required": [
+        "from",
+        "productKind"
+      ],
       "additionalProperties": false
     }
   },
@@ -542,18 +623,35 @@
         },
         "view": {
           "type": "string",
-          "enum": ["summary", "usage", "tools", "clients", "calls"],
+          "enum": [
+            "summary",
+            "usage",
+            "tools",
+            "clients",
+            "calls"
+          ],
           "description": "Which view to read."
         },
         "surface": {
           "type": "string",
-          "enum": ["mcp", "webmcp", "cli", "api"],
+          "enum": [
+            "mcp",
+            "webmcp",
+            "cli",
+            "api"
+          ],
           "description": "mcp, webmcp, cli or api."
         },
         "period": {
           "description": "24h, 7d, 28d, 30d or 90d, ending now. Defaults to 7d.",
           "type": "string",
-          "enum": ["24h", "7d", "30d", "28d", "90d"]
+          "enum": [
+            "24h",
+            "7d",
+            "30d",
+            "28d",
+            "90d"
+          ]
         },
         "service": {
           "description": "Only calls to this service (its OpenTelemetry service.name, or the API host).",
@@ -601,7 +699,10 @@
           "maximum": 100
         }
       },
-      "required": ["view", "surface"],
+      "required": [
+        "view",
+        "surface"
+      ],
       "additionalProperties": false
     }
   },
@@ -616,7 +717,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getAgentToolPayload"],
+    "covers": [
+      "getAgentToolPayload"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -633,7 +736,9 @@
           "description": "The call, as analytics_get_agent_tools view calls lists it."
         }
       },
-      "required": ["eventId"],
+      "required": [
+        "eventId"
+      ],
       "additionalProperties": false
     }
   },
@@ -648,7 +753,10 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listJourneys", "getJourneySummary"],
+    "covers": [
+      "listJourneys",
+      "getJourneySummary"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -661,12 +769,18 @@
         "view": {
           "description": "list (default) for a paged table, or summary for totals and surface counts.",
           "type": "string",
-          "enum": ["list", "summary"]
+          "enum": [
+            "list",
+            "summary"
+          ]
         },
         "activity": {
           "description": "journeys (default) or diagnostics for diagnostic-only records.",
           "type": "string",
-          "enum": ["journeys", "diagnostics"]
+          "enum": [
+            "journeys",
+            "diagnostics"
+          ]
         },
         "q": {
           "description": "Search text matched against journey actor, client, host or path.",
@@ -680,7 +794,12 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["agent", "person", "unknown", "crawler"]
+            "enum": [
+              "agent",
+              "person",
+              "unknown",
+              "crawler"
+            ]
           }
         },
         "identity": {
@@ -689,7 +808,12 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["verified", "declared", "observed", "none"]
+            "enum": [
+              "verified",
+              "declared",
+              "observed",
+              "none"
+            ]
           }
         },
         "surface": {
@@ -718,7 +842,11 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["all_proven", "has_inferred", "has_ambiguous"]
+            "enum": [
+              "all_proven",
+              "has_inferred",
+              "has_ambiguous"
+            ]
           }
         },
         "from": {
@@ -778,7 +906,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getJourneyInspection"],
+    "covers": [
+      "getJourneyInspection"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -795,7 +925,9 @@
           "description": "Journey ID, as journeys_list or alerts_list_stop_journeys lists it."
         }
       },
-      "required": ["journeyId"],
+      "required": [
+        "journeyId"
+      ],
       "additionalProperties": false
     }
   },
@@ -810,7 +942,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listJourneySteps"],
+    "covers": [
+      "listJourneySteps"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -839,7 +973,9 @@
           "maximum": 100
         }
       },
-      "required": ["journeyId"],
+      "required": [
+        "journeyId"
+      ],
       "additionalProperties": false
     }
   },
@@ -854,7 +990,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listJourneyAlerts"],
+    "covers": [
+      "listJourneyAlerts"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -867,17 +1005,28 @@
         "period": {
           "description": "24h, 7d or 30d, ending now. Defaults to 7d.",
           "type": "string",
-          "enum": ["24h", "7d", "30d"]
+          "enum": [
+            "24h",
+            "7d",
+            "30d"
+          ]
         },
         "tab": {
           "description": "open (default), resolved or muted.",
           "type": "string",
-          "enum": ["open", "resolved", "muted"]
+          "enum": [
+            "open",
+            "resolved",
+            "muted"
+          ]
         },
         "kind": {
           "description": "Filter to job stops or outside-known-jobs stops.",
           "type": "string",
-          "enum": ["job", "outside"]
+          "enum": [
+            "job",
+            "outside"
+          ]
         },
         "q": {
           "description": "Search visible alert text.",
@@ -901,7 +1050,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getJourneyAlertStop"],
+    "covers": [
+      "getJourneyAlertStop"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -919,10 +1070,16 @@
         "period": {
           "description": "24h, 7d or 30d, ending now. Defaults to 7d.",
           "type": "string",
-          "enum": ["24h", "7d", "30d"]
+          "enum": [
+            "24h",
+            "7d",
+            "30d"
+          ]
         }
       },
-      "required": ["stopId"],
+      "required": [
+        "stopId"
+      ],
       "additionalProperties": false
     }
   },
@@ -937,7 +1094,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listJourneyAlertStopJourneys"],
+    "covers": [
+      "listJourneyAlertStopJourneys"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -955,7 +1114,11 @@
         "period": {
           "description": "24h, 7d or 30d, ending now. Defaults to 7d.",
           "type": "string",
-          "enum": ["24h", "7d", "30d"]
+          "enum": [
+            "24h",
+            "7d",
+            "30d"
+          ]
         },
         "cursor": {
           "description": "nextCursor from the previous page; omit it for the first page.",
@@ -970,7 +1133,9 @@
           "maximum": 100
         }
       },
-      "required": ["stopId"],
+      "required": [
+        "stopId"
+      ],
       "additionalProperties": false
     }
   },
@@ -985,7 +1150,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listMyOrganizations"],
+    "covers": [
+      "listMyOrganizations"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1017,7 +1184,10 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listWorkspaces", "getMyContext"],
+    "covers": [
+      "listWorkspaces",
+      "getMyContext"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1049,7 +1219,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getGetStartedChecklist"],
+    "covers": [
+      "getGetStartedChecklist"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1074,7 +1246,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getAgentReadinessSettings"],
+    "covers": [
+      "getAgentReadinessSettings"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1099,7 +1273,9 @@
       "openWorldHint": true
     },
     "role": "admin",
-    "covers": ["updateAgentReadinessSettings"],
+    "covers": [
+      "updateAgentReadinessSettings"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1127,20 +1303,30 @@
             "properties": {
               "kind": {
                 "type": "string",
-                "enum": ["docs", "app"]
+                "enum": [
+                  "docs",
+                  "app"
+                ]
               },
               "url": {
                 "type": "string",
                 "format": "uri"
               }
             },
-            "required": ["kind", "url"],
+            "required": [
+              "kind",
+              "url"
+            ],
             "additionalProperties": false
           },
           "description": "Every docs and app URL to scan beside the website, up to 20, each as { kind: \"docs\" | \"app\", url }: public http(s), with no user name, password, credential in its query, or #fragment. Replaces the current list; [] scans the website only."
         }
       },
-      "required": ["enabled", "intervalDays", "urls"],
+      "required": [
+        "enabled",
+        "intervalDays",
+        "urls"
+      ],
       "additionalProperties": false
     }
   },
@@ -1155,7 +1341,9 @@
       "openWorldHint": true
     },
     "role": "member",
-    "covers": ["startAgentReadinessScan"],
+    "covers": [
+      "startAgentReadinessScan"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1180,7 +1368,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listAgentReadinessScans"],
+    "covers": [
+      "listAgentReadinessScans"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1217,7 +1407,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getAgentReadinessScan"],
+    "covers": [
+      "getAgentReadinessScan"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1235,10 +1427,15 @@
         "view": {
           "description": "full (the default) is the whole result. summary leaves out the findings and otherChecks, and keeps whatWeChecked, detail, fix and findingIds only on checks that did not pass (failed, warning, couldnt_check); a scan of many pages is too large to read whole in a small window.",
           "type": "string",
-          "enum": ["full", "summary"]
+          "enum": [
+            "full",
+            "summary"
+          ]
         }
       },
-      "required": ["scanId"],
+      "required": [
+        "scanId"
+      ],
       "additionalProperties": false
     }
   },
@@ -1253,7 +1450,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getAgentReadinessResourceMap"],
+    "covers": [
+      "getAgentReadinessResourceMap"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1297,7 +1496,9 @@
           "pattern": "^[^\\u0000]*$"
         }
       },
-      "required": ["scanId"],
+      "required": [
+        "scanId"
+      ],
       "additionalProperties": false
     }
   },
@@ -1312,7 +1513,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getAgentReadinessEvidence"],
+    "covers": [
+      "getAgentReadinessEvidence"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1339,7 +1542,10 @@
           "pattern": "^\\d+$"
         }
       },
-      "required": ["scanId", "evidenceId"],
+      "required": [
+        "scanId",
+        "evidenceId"
+      ],
       "additionalProperties": false
     }
   },
@@ -1354,7 +1560,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["compareAgentReadinessScans"],
+    "covers": [
+      "compareAgentReadinessScans"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1375,7 +1583,10 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
         }
       },
-      "required": ["from", "to"],
+      "required": [
+        "from",
+        "to"
+      ],
       "additionalProperties": false
     }
   },
@@ -1390,7 +1601,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["createAgentReadinessFixPrompt"],
+    "covers": [
+      "createAgentReadinessFixPrompt"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1415,7 +1628,10 @@
           "description": "The findings to fix, by findingId from readiness_get_scan of this scan; at least one."
         }
       },
-      "required": ["scanId", "findingIds"],
+      "required": [
+        "scanId",
+        "findingIds"
+      ],
       "additionalProperties": false
     }
   },
@@ -1430,7 +1646,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listRecommendations"],
+    "covers": [
+      "listRecommendations"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1455,7 +1673,11 @@
         "status": {
           "description": "Only recommendations in this status.",
           "type": "string",
-          "enum": ["open", "fixed", "muted"]
+          "enum": [
+            "open",
+            "fixed",
+            "muted"
+          ]
         },
         "q": {
           "description": "Case-insensitive substring in the headline, place, or user ask.",
@@ -1467,7 +1689,11 @@
         "stage": {
           "description": "Only recommendations in this stage. Use also includes sign-up.",
           "type": "string",
-          "enum": ["find", "choose", "use"]
+          "enum": [
+            "find",
+            "choose",
+            "use"
+          ]
         }
       },
       "additionalProperties": false
@@ -1484,7 +1710,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getRecommendation"],
+    "covers": [
+      "getRecommendation"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1500,7 +1728,9 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
         }
       },
-      "required": ["recommendationId"],
+      "required": [
+        "recommendationId"
+      ],
       "additionalProperties": false
     }
   },
@@ -1515,7 +1745,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listPrChecks"],
+    "covers": [
+      "listPrChecks"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1540,7 +1772,12 @@
         "conclusion": {
           "description": "Only checks that ended with this conclusion.",
           "type": "string",
-          "enum": ["success", "failure", "neutral", "skipped"]
+          "enum": [
+            "success",
+            "failure",
+            "neutral",
+            "skipped"
+          ]
         },
         "repository": {
           "description": "Only checks of this repository, as owner/name.",
@@ -1562,7 +1799,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getPrCheck"],
+    "covers": [
+      "getPrCheck"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1578,7 +1817,9 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
         }
       },
-      "required": ["checkId"],
+      "required": [
+        "checkId"
+      ],
       "additionalProperties": false
     }
   },
@@ -1593,7 +1834,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getPrCheckFileDraft"],
+    "covers": [
+      "getPrCheckFileDraft"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1609,7 +1852,9 @@
           "description": "The repository, as owner/name, for example mailer/mailer-node."
         }
       },
-      "required": ["repository"],
+      "required": [
+        "repository"
+      ],
       "additionalProperties": false
     }
   },
@@ -1624,7 +1869,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listSimulationRuns"],
+    "covers": [
+      "listSimulationRuns"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1687,7 +1934,11 @@
         "askType": {
           "description": "Only runs of this ask type: comparison, job, or info.",
           "type": "string",
-          "enum": ["comparison", "job", "info"]
+          "enum": [
+            "comparison",
+            "job",
+            "info"
+          ]
         },
         "judgingStatus": {
           "description": "Only runs with this judging status (queued, judging, judged, partial, skipped, unobservable, failed).",
@@ -1729,7 +1980,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getSimulationRunsSummary"],
+    "covers": [
+      "getSimulationRunsSummary"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1754,12 +2007,19 @@
         "groupBy": {
           "description": "Split the counts by agent or agent_model. Not with interval.",
           "type": "string",
-          "enum": ["agent", "agent_model"]
+          "enum": [
+            "agent",
+            "agent_model"
+          ]
         },
         "interval": {
           "description": "Also count each day, week or month. Not with groupBy.",
           "type": "string",
-          "enum": ["day", "week", "month"]
+          "enum": [
+            "day",
+            "week",
+            "month"
+          ]
         },
         "agentModelId": {
           "description": "Only runs on this agent/model.",
@@ -1818,7 +2078,9 @@
           "maximum": 2147483647
         }
       },
-      "required": ["runId"],
+      "required": [
+        "runId"
+      ],
       "additionalProperties": false
     }
   },
@@ -1833,7 +2095,10 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getSimulationRunLogs", "getSimulationRunLiveLog"],
+    "covers": [
+      "getSimulationRunLogs",
+      "getSimulationRunLiveLog"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1887,7 +2152,9 @@
           }
         }
       },
-      "required": ["runId"],
+      "required": [
+        "runId"
+      ],
       "additionalProperties": false
     }
   },
@@ -1902,7 +2169,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getSimulationRunNetwork"],
+    "covers": [
+      "getSimulationRunNetwork"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1936,7 +2205,9 @@
           "maximum": 500
         }
       },
-      "required": ["runId"],
+      "required": [
+        "runId"
+      ],
       "additionalProperties": false
     }
   },
@@ -1951,7 +2222,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getSimulationRunJourney"],
+    "covers": [
+      "getSimulationRunJourney"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1973,7 +2246,9 @@
           "maximum": 2147483647
         }
       },
-      "required": ["runId"],
+      "required": [
+        "runId"
+      ],
       "additionalProperties": false
     }
   },
@@ -1988,7 +2263,10 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getSimulationRunDiff", "getSimulationRunDiffFile"],
+    "covers": [
+      "getSimulationRunDiff",
+      "getSimulationRunDiffFile"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2021,7 +2299,9 @@
           "pattern": "^\\d+$"
         }
       },
-      "required": ["runId"],
+      "required": [
+        "runId"
+      ],
       "additionalProperties": false
     }
   },
@@ -2036,7 +2316,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listSimulationRunFiles"],
+    "covers": [
+      "listSimulationRunFiles"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2063,7 +2345,9 @@
           "pattern": "^\\d+$"
         }
       },
-      "required": ["runId"],
+      "required": [
+        "runId"
+      ],
       "additionalProperties": false
     }
   },
@@ -2078,7 +2362,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listWorkspaceSimulationAgentModels"],
+    "covers": [
+      "listWorkspaceSimulationAgentModels"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2103,7 +2389,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listSimulationAgentModels"],
+    "covers": [
+      "listSimulationAgentModels"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2122,7 +2410,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listSimulationStarterRepositories"],
+    "covers": [
+      "listSimulationStarterRepositories"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2154,7 +2444,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getSimulationSettings"],
+    "covers": [
+      "getSimulationSettings"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2179,7 +2471,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listScenarios"],
+    "covers": [
+      "listScenarios"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2265,7 +2559,10 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getScenario", "listScenarioVersions"],
+    "covers": [
+      "getScenario",
+      "listScenarioVersions"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2283,7 +2580,10 @@
         "view": {
           "description": "Read the scenario and its current text, or a page of saved versions; cursor and limit apply to versions only.",
           "type": "string",
-          "enum": ["scenario", "versions"]
+          "enum": [
+            "scenario",
+            "versions"
+          ]
         },
         "cursor": {
           "description": "nextCursor from the previous page; omit it for the first page.",
@@ -2298,7 +2598,9 @@
           "maximum": 100
         }
       },
-      "required": ["scenarioId"],
+      "required": [
+        "scenarioId"
+      ],
       "additionalProperties": false
     }
   },
@@ -2313,7 +2615,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getScenarioOptions"],
+    "covers": [
+      "getScenarioOptions"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2338,7 +2642,9 @@
       "openWorldHint": false
     },
     "role": "admin",
-    "covers": ["createScenario"],
+    "covers": [
+      "createScenario"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2372,7 +2678,11 @@
         },
         "kind": {
           "type": "string",
-          "enum": ["not_named", "named", "head_to_head"],
+          "enum": [
+            "not_named",
+            "named",
+            "head_to_head"
+          ],
           "description": "not_named, named, or head_to_head, matching the scenario wording."
         },
         "competitorKey": {
@@ -2451,7 +2761,11 @@
         "starterMode": {
           "description": "How the run chooses its starter repository: auto (from product languages), empty (empty directory), or selected (uses starterRepositoryId).",
           "type": "string",
-          "enum": ["auto", "empty", "selected"]
+          "enum": [
+            "auto",
+            "empty",
+            "selected"
+          ]
         },
         "starterRepositoryId": {
           "description": "Optional starter repository ID from simulations_get_scenario_options (used when starterMode is selected; pass null for an empty workspace).",
@@ -2512,7 +2826,9 @@
       "openWorldHint": false
     },
     "role": "admin",
-    "covers": ["updateScenario"],
+    "covers": [
+      "updateScenario"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2551,7 +2867,11 @@
         },
         "kind": {
           "type": "string",
-          "enum": ["not_named", "named", "head_to_head"],
+          "enum": [
+            "not_named",
+            "named",
+            "head_to_head"
+          ],
           "description": "not_named, named, or head_to_head, matching the scenario wording."
         },
         "competitorKey": {
@@ -2630,7 +2950,11 @@
         "starterMode": {
           "description": "How the run chooses its starter repository: auto (from product languages), empty (empty directory), or selected (uses starterRepositoryId).",
           "type": "string",
-          "enum": ["auto", "empty", "selected"]
+          "enum": [
+            "auto",
+            "empty",
+            "selected"
+          ]
         },
         "starterRepositoryId": {
           "description": "Optional starter repository ID from simulations_get_scenario_options (used when starterMode is selected; pass null for an empty workspace).",
@@ -2693,7 +3017,11 @@
             },
             "kind": {
               "type": "string",
-              "enum": ["not_named", "named", "head_to_head"]
+              "enum": [
+                "not_named",
+                "named",
+                "head_to_head"
+              ]
             },
             "competitorKey": {
               "anyOf": [
@@ -2712,10 +3040,16 @@
               "maxLength": 4000
             },
             "persona": {
-              "type": ["string", "null"]
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "judgeInstructions": {
-              "type": ["string", "null"]
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "heldOut": {
               "type": "boolean"
@@ -2747,7 +3081,11 @@
             },
             "starterMode": {
               "type": "string",
-              "enum": ["auto", "empty", "selected"]
+              "enum": [
+                "auto",
+                "empty",
+                "selected"
+              ]
             },
             "starterRepositoryId": {
               "anyOf": [
@@ -2823,7 +3161,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listJourneyWorkflowAttempts"],
+    "covers": [
+      "listJourneyWorkflowAttempts"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2852,7 +3192,9 @@
           "maximum": 100
         }
       },
-      "required": ["journeyId"],
+      "required": [
+        "journeyId"
+      ],
       "additionalProperties": false
     }
   },
@@ -2867,7 +3209,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getWorkflowPerformance"],
+    "covers": [
+      "getWorkflowPerformance"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2890,7 +3234,10 @@
         "environment": {
           "description": "Production by default. Test evidence remains separate.",
           "type": "string",
-          "enum": ["production", "test"]
+          "enum": [
+            "production",
+            "test"
+          ]
         },
         "from": {
           "description": "Inclusive attempt start time. Defaults to 30 days before to.",
@@ -2917,7 +3264,9 @@
           "maximum": 100
         }
       },
-      "required": ["workflowId"],
+      "required": [
+        "workflowId"
+      ],
       "additionalProperties": false
     }
   },
@@ -2932,7 +3281,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getPluginPerformance"],
+    "covers": [
+      "getPluginPerformance"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2950,7 +3301,10 @@
         "environment": {
           "description": "Production by default. Test evidence remains separate.",
           "type": "string",
-          "enum": ["production", "test"]
+          "enum": [
+            "production",
+            "test"
+          ]
         },
         "from": {
           "description": "Inclusive attempt start time. Defaults to 30 days before to.",
@@ -2977,7 +3331,9 @@
           "maximum": 100
         }
       },
-      "required": ["pluginId"],
+      "required": [
+        "pluginId"
+      ],
       "additionalProperties": false
     }
   },
@@ -2992,7 +3348,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getWorkflowAttempt"],
+    "covers": [
+      "getWorkflowAttempt"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3020,7 +3378,9 @@
           "maximum": 100
         }
       },
-      "required": ["attemptId"],
+      "required": [
+        "attemptId"
+      ],
       "additionalProperties": false
     }
   },
@@ -3035,7 +3395,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listPlugins"],
+    "covers": [
+      "listPlugins"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3072,7 +3434,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getPlugin"],
+    "covers": [
+      "getPlugin"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3088,7 +3452,9 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
         }
       },
-      "required": ["pluginId"],
+      "required": [
+        "pluginId"
+      ],
       "additionalProperties": false
     }
   },
@@ -3103,7 +3469,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getConnectorUsage"],
+    "covers": [
+      "getConnectorUsage"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3119,7 +3487,9 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
         }
       },
-      "required": ["pluginId"],
+      "required": [
+        "pluginId"
+      ],
       "additionalProperties": false
     }
   },
@@ -3134,7 +3504,10 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listPluginInspections", "getPluginInspection"],
+    "covers": [
+      "listPluginInspections",
+      "getPluginInspection"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3167,7 +3540,9 @@
           "maximum": 100
         }
       },
-      "required": ["pluginId"],
+      "required": [
+        "pluginId"
+      ],
       "additionalProperties": false
     }
   },
@@ -3182,7 +3557,10 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getWorkflowTracking", "listAttemptNamespaces"],
+    "covers": [
+      "getWorkflowTracking",
+      "listAttemptNamespaces"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3210,7 +3588,9 @@
           "maximum": 100
         }
       },
-      "required": ["workflowId"],
+      "required": [
+        "workflowId"
+      ],
       "additionalProperties": false
     }
   },
@@ -3225,7 +3605,10 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listWorkflows", "getWorkflowOptions"],
+    "covers": [
+      "listWorkflows",
+      "getWorkflowOptions"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3303,7 +3686,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getWorkflow"],
+    "covers": [
+      "getWorkflow"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3319,7 +3704,9 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
         }
       },
-      "required": ["workflowId"],
+      "required": [
+        "workflowId"
+      ],
       "additionalProperties": false
     }
   },
@@ -3334,7 +3721,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getWorkflowLastAttempt"],
+    "covers": [
+      "getWorkflowLastAttempt"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3350,7 +3739,9 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
         }
       },
-      "required": ["workflowId"],
+      "required": [
+        "workflowId"
+      ],
       "additionalProperties": false
     }
   },
@@ -3365,7 +3756,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listTopics"],
+    "covers": [
+      "listTopics"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3402,7 +3795,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listTags"],
+    "covers": [
+      "listTags"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3439,7 +3834,10 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getBrandVault", "getBrandVaultVersion"],
+    "covers": [
+      "getBrandVault",
+      "getBrandVaultVersion"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3498,7 +3896,9 @@
       "openWorldHint": false
     },
     "role": "admin",
-    "covers": ["getAccess"],
+    "covers": [
+      "getAccess"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3523,7 +3923,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listFeedbackProjects"],
+    "covers": [
+      "listFeedbackProjects"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3555,7 +3957,12 @@
         "surface": {
           "description": "Only projects configured for this surface.",
           "type": "string",
-          "enum": ["web", "api", "mcp", "cli"]
+          "enum": [
+            "web",
+            "api",
+            "mcp",
+            "cli"
+          ]
         }
       },
       "additionalProperties": false
@@ -3572,7 +3979,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["getFeedbackProject"],
+    "covers": [
+      "getFeedbackProject"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3588,7 +3997,9 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
         }
       },
-      "required": ["projectId"],
+      "required": [
+        "projectId"
+      ],
       "additionalProperties": false
     }
   },
@@ -3603,7 +4014,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listFeedbackReports"],
+    "covers": [
+      "listFeedbackReports"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3631,7 +4044,9 @@
           "maximum": 100
         }
       },
-      "required": ["projectId"],
+      "required": [
+        "projectId"
+      ],
       "additionalProperties": false
     }
   },
@@ -3646,7 +4061,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["listFeedbackPlacements"],
+    "covers": [
+      "listFeedbackPlacements"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3662,7 +4079,9 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
         }
       },
-      "required": ["projectId"],
+      "required": [
+        "projectId"
+      ],
       "additionalProperties": false
     }
   },
@@ -3677,7 +4096,9 @@
       "openWorldHint": true
     },
     "role": "member",
-    "covers": ["runScenariosBulk"],
+    "covers": [
+      "runScenariosBulk"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3728,10 +4149,15 @@
           "default": "found",
           "description": "Use found (default) to have the agent discover MCP servers, or preinstalled to put them in the agent configuration before it starts.",
           "type": "string",
-          "enum": ["found", "preinstalled"]
+          "enum": [
+            "found",
+            "preinstalled"
+          ]
         }
       },
-      "required": ["idempotencyKey"],
+      "required": [
+        "idempotencyKey"
+      ],
       "additionalProperties": false
     }
   },
@@ -3746,7 +4172,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["setScenarioAgentModels"],
+    "covers": [
+      "setScenarioAgentModels"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3785,7 +4213,9 @@
           "description": "Runnable IDs from simulations_get_scenario_options. An empty array clears all selections."
         }
       },
-      "required": ["agentModelIds"],
+      "required": [
+        "agentModelIds"
+      ],
       "additionalProperties": false
     }
   },
@@ -3800,7 +4230,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["pauseScenarios"],
+    "covers": [
+      "pauseScenarios"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3825,7 +4257,10 @@
           "description": "True to pause scheduled runs and journey-alert replays, false to resume them when the workflow permits."
         }
       },
-      "required": ["scenarioIds", "paused"],
+      "required": [
+        "scenarioIds",
+        "paused"
+      ],
       "additionalProperties": false
     }
   },
@@ -3840,7 +4275,9 @@
       "openWorldHint": false
     },
     "role": "admin",
-    "covers": ["updateSimulationSettings"],
+    "covers": [
+      "updateSimulationSettings"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3859,7 +4296,10 @@
         "cadence": {
           "description": "daily (each UTC day) or weekly (each week from Monday 00:00 UTC).",
           "type": "string",
-          "enum": ["daily", "weekly"]
+          "enum": [
+            "daily",
+            "weekly"
+          ]
         }
       },
       "additionalProperties": false
@@ -3876,7 +4316,9 @@
       "openWorldHint": true
     },
     "role": "member",
-    "covers": ["runScenario"],
+    "covers": [
+      "runScenario"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3900,10 +4342,16 @@
           "default": "found",
           "description": "found (the default): the agent is not given the product's MCP server and has to find and add it itself. preinstalled: the product's MCP servers are in the agent's configuration when it starts.",
           "type": "string",
-          "enum": ["found", "preinstalled"]
+          "enum": [
+            "found",
+            "preinstalled"
+          ]
         }
       },
-      "required": ["scenarioId", "agentModelId"],
+      "required": [
+        "scenarioId",
+        "agentModelId"
+      ],
       "additionalProperties": false
     }
   },
@@ -3918,7 +4366,9 @@
       "openWorldHint": false
     },
     "role": "admin",
-    "covers": ["createTopic"],
+    "covers": [
+      "createTopic"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3940,7 +4390,9 @@
           "maxLength": 1000
         }
       },
-      "required": ["name"],
+      "required": [
+        "name"
+      ],
       "additionalProperties": false
     }
   },
@@ -3955,7 +4407,9 @@
       "openWorldHint": false
     },
     "role": "admin",
-    "covers": ["updateTopic"],
+    "covers": [
+      "updateTopic"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3982,7 +4436,9 @@
           "maxLength": 1000
         }
       },
-      "required": ["topicId"],
+      "required": [
+        "topicId"
+      ],
       "additionalProperties": false
     }
   },
@@ -3997,7 +4453,9 @@
       "openWorldHint": false
     },
     "role": "admin",
-    "covers": ["createTag"],
+    "covers": [
+      "createTag"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -4014,7 +4472,9 @@
           "description": "The tag's name."
         }
       },
-      "required": ["name"],
+      "required": [
+        "name"
+      ],
       "additionalProperties": false
     }
   },
@@ -4029,7 +4489,9 @@
       "openWorldHint": false
     },
     "role": "admin",
-    "covers": ["updateTag"],
+    "covers": [
+      "updateTag"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -4051,7 +4513,10 @@
           "description": "The new name."
         }
       },
-      "required": ["tagId", "name"],
+      "required": [
+        "tagId",
+        "name"
+      ],
       "additionalProperties": false
     }
   },
@@ -4066,7 +4531,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["pauseWorkflows"],
+    "covers": [
+      "pauseWorkflows"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -4091,7 +4558,10 @@
           "description": "True to pause scheduled runs and journey-alert replays, false to resume them."
         }
       },
-      "required": ["workflowIds", "paused"],
+      "required": [
+        "workflowIds",
+        "paused"
+      ],
       "additionalProperties": false
     }
   },
@@ -4106,7 +4576,10 @@
       "openWorldHint": true
     },
     "role": "admin",
-    "covers": ["addWorkflowJob", "createWorkflow"],
+    "covers": [
+      "addWorkflowJob",
+      "createWorkflow"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -4175,7 +4648,9 @@
           }
         }
       },
-      "required": ["job"],
+      "required": [
+        "job"
+      ],
       "additionalProperties": false
     }
   },
@@ -4190,7 +4665,9 @@
       "openWorldHint": true
     },
     "role": "admin",
-    "covers": ["updateWorkflow"],
+    "covers": [
+      "updateWorkflow"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -4237,7 +4714,10 @@
                       "minLength": 1
                     }
                   },
-                  "required": ["text", "outcome"],
+                  "required": [
+                    "text",
+                    "outcome"
+                  ],
                   "additionalProperties": false
                 },
                 {
@@ -4272,7 +4752,10 @@
                           "properties": {
                             "record": {
                               "type": "string",
-                              "enum": ["attempt", "run"]
+                              "enum": [
+                                "attempt",
+                                "run"
+                              ]
                             },
                             "id": {
                               "type": "string",
@@ -4280,7 +4763,12 @@
                             },
                             "file": {
                               "type": "string",
-                              "enum": ["stream", "network", "pages", "cdp"]
+                              "enum": [
+                                "stream",
+                                "network",
+                                "pages",
+                                "cdp"
+                              ]
                             },
                             "seq": {
                               "type": "integer",
@@ -4288,7 +4776,12 @@
                               "maximum": 9007199254740991
                             }
                           },
-                          "required": ["record", "id", "file", "seq"],
+                          "required": [
+                            "record",
+                            "id",
+                            "file",
+                            "seq"
+                          ],
                           "additionalProperties": false
                         }
                       ]
@@ -4338,7 +4831,11 @@
                                   "type": "string"
                                 }
                               },
-                              "required": ["kind", "registry", "package"],
+                              "required": [
+                                "kind",
+                                "registry",
+                                "package"
+                              ],
                               "additionalProperties": false
                             },
                             {
@@ -4358,7 +4855,11 @@
                                   }
                                 }
                               },
-                              "required": ["kind", "binary", "args"],
+                              "required": [
+                                "kind",
+                                "binary",
+                                "args"
+                              ],
                               "additionalProperties": false
                             },
                             {
@@ -4375,7 +4876,11 @@
                                   "type": "string"
                                 }
                               },
-                              "required": ["kind", "server", "tool"],
+                              "required": [
+                                "kind",
+                                "server",
+                                "tool"
+                              ],
                               "additionalProperties": false
                             },
                             {
@@ -4395,7 +4900,12 @@
                                   "type": "string"
                                 }
                               },
-                              "required": ["kind", "method", "host", "path"],
+                              "required": [
+                                "kind",
+                                "method",
+                                "host",
+                                "path"
+                              ],
                               "additionalProperties": false
                             },
                             {
@@ -4418,7 +4928,12 @@
                                   "type": "string"
                                 }
                               },
-                              "required": ["kind", "host", "path", "action"],
+                              "required": [
+                                "kind",
+                                "host",
+                                "path",
+                                "action"
+                              ],
                               "additionalProperties": false
                             },
                             {
@@ -4441,7 +4956,9 @@
                                           "const": "exists"
                                         }
                                       },
-                                      "required": ["kind"],
+                                      "required": [
+                                        "kind"
+                                      ],
                                       "additionalProperties": false
                                     },
                                     {
@@ -4455,7 +4972,10 @@
                                           "type": "string"
                                         }
                                       },
-                                      "required": ["kind", "pattern"],
+                                      "required": [
+                                        "kind",
+                                        "pattern"
+                                      ],
                                       "additionalProperties": false
                                     },
                                     {
@@ -4467,7 +4987,11 @@
                                         },
                                         "format": {
                                           "type": "string",
-                                          "enum": ["yaml", "json", "toml"]
+                                          "enum": [
+                                            "yaml",
+                                            "json",
+                                            "toml"
+                                          ]
                                         },
                                         "path": {
                                           "type": "string"
@@ -4491,18 +5015,31 @@
                                   ]
                                 }
                               },
-                              "required": ["kind", "file", "check"],
+                              "required": [
+                                "kind",
+                                "file",
+                                "check"
+                              ],
                               "additionalProperties": false
                             }
                           ]
                         }
                       },
-                      "required": ["key", "surface", "match"],
+                      "required": [
+                        "key",
+                        "surface",
+                        "match"
+                      ],
                       "additionalProperties": false
                     }
                   }
                 },
-                "required": ["key", "title", "cites", "alternatives"],
+                "required": [
+                  "key",
+                  "title",
+                  "cites",
+                  "alternatives"
+                ],
                 "additionalProperties": false
               }
             },
@@ -4569,7 +5106,11 @@
                                   }
                                 }
                               },
-                              "required": ["method", "host", "path"],
+                              "required": [
+                                "method",
+                                "host",
+                                "path"
+                              ],
                               "additionalProperties": false
                             },
                             "assertions": {
@@ -4591,7 +5132,11 @@
                                     "type": "string"
                                   },
                                   "value": {
-                                    "type": ["string", "number", "boolean"]
+                                    "type": [
+                                      "string",
+                                      "number",
+                                      "boolean"
+                                    ]
                                   },
                                   "where": {
                                     "type": "object",
@@ -4611,12 +5156,20 @@
                                     "additionalProperties": false
                                   }
                                 },
-                                "required": ["op", "path"],
+                                "required": [
+                                  "op",
+                                  "path"
+                                ],
                                 "additionalProperties": false
                               }
                             }
                           },
-                          "required": ["kind", "key", "request", "assertions"],
+                          "required": [
+                            "kind",
+                            "key",
+                            "request",
+                            "assertions"
+                          ],
                           "additionalProperties": false
                         },
                         {
@@ -4678,7 +5231,9 @@
                                       "const": "exists"
                                     }
                                   },
-                                  "required": ["kind"],
+                                  "required": [
+                                    "kind"
+                                  ],
                                   "additionalProperties": false
                                 },
                                 {
@@ -4692,7 +5247,10 @@
                                       "type": "string"
                                     }
                                   },
-                                  "required": ["kind", "pattern"],
+                                  "required": [
+                                    "kind",
+                                    "pattern"
+                                  ],
                                   "additionalProperties": false
                                 },
                                 {
@@ -4704,13 +5262,21 @@
                                     },
                                     "format": {
                                       "type": "string",
-                                      "enum": ["yaml", "json", "toml"]
+                                      "enum": [
+                                        "yaml",
+                                        "json",
+                                        "toml"
+                                      ]
                                     },
                                     "path": {
                                       "type": "string"
                                     },
                                     "value": {
-                                      "type": ["string", "number", "boolean"]
+                                      "type": [
+                                        "string",
+                                        "number",
+                                        "boolean"
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -4724,7 +5290,12 @@
                               ]
                             }
                           },
-                          "required": ["kind", "key", "file", "check"],
+                          "required": [
+                            "kind",
+                            "key",
+                            "file",
+                            "check"
+                          ],
                           "additionalProperties": false
                         },
                         {
@@ -4747,7 +5318,12 @@
                               "minLength": 1
                             }
                           },
-                          "required": ["kind", "key", "step", "text"],
+                          "required": [
+                            "kind",
+                            "key",
+                            "step",
+                            "text"
+                          ],
                           "additionalProperties": false
                         },
                         {
@@ -4771,7 +5347,12 @@
                               }
                             }
                           },
-                          "required": ["kind", "key", "binary", "args"],
+                          "required": [
+                            "kind",
+                            "key",
+                            "binary",
+                            "args"
+                          ],
                           "additionalProperties": false
                         },
                         {
@@ -4792,7 +5373,12 @@
                               "type": "string"
                             }
                           },
-                          "required": ["kind", "key", "templateId", "slot"],
+                          "required": [
+                            "kind",
+                            "key",
+                            "templateId",
+                            "slot"
+                          ],
                           "additionalProperties": false
                         },
                         {
@@ -4813,14 +5399,24 @@
                               "type": "string"
                             }
                           },
-                          "required": ["kind", "key", "server", "tool"],
+                          "required": [
+                            "kind",
+                            "key",
+                            "server",
+                            "tool"
+                          ],
                           "additionalProperties": false
                         }
                       ]
                     }
                   }
                 },
-                "required": ["key", "title", "confirms", "signals"],
+                "required": [
+                  "key",
+                  "title",
+                  "confirms",
+                  "signals"
+                ],
                 "additionalProperties": false
               }
             },
@@ -4847,7 +5443,10 @@
                     "$ref": "#/$defs/__schema0"
                   }
                 },
-                "required": ["key", "operation"],
+                "required": [
+                  "key",
+                  "operation"
+                ],
                 "additionalProperties": false
               }
             },
@@ -4869,12 +5468,21 @@
                     }
                   }
                 },
-                "required": ["title", "cites"],
+                "required": [
+                  "title",
+                  "cites"
+                ],
                 "additionalProperties": false
               }
             }
           },
-          "required": ["job", "steps", "results", "claimKeys", "seed"],
+          "required": [
+            "job",
+            "steps",
+            "results",
+            "claimKeys",
+            "seed"
+          ],
           "additionalProperties": false,
           "description": "The definition: steps with their alternatives, results with their signals, claimKeys and seed. Read an existing version's content with evaluations_get_workflow for its shape."
         },
@@ -4892,7 +5500,12 @@
         },
         "productStart": {
           "type": "string",
-          "enum": ["none", "test_account", "sign_up", "seeded"],
+          "enum": [
+            "none",
+            "test_account",
+            "sign_up",
+            "seeded"
+          ],
           "description": "How a run's agent starts with the product: none, test_account, sign_up or seeded."
         },
         "browser": {
@@ -4963,7 +5576,9 @@
       "openWorldHint": true
     },
     "role": "admin",
-    "covers": ["regenerateWorkflow"],
+    "covers": [
+      "regenerateWorkflow"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -4979,7 +5594,9 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
         }
       },
-      "required": ["workflowId"],
+      "required": [
+        "workflowId"
+      ],
       "additionalProperties": false
     }
   },
@@ -4994,7 +5611,9 @@
       "openWorldHint": true
     },
     "role": "admin",
-    "covers": ["changeWorkflowSurface"],
+    "covers": [
+      "changeWorkflowSurface"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -5029,7 +5648,10 @@
           "description": "The surface to move the job to, from the product's surfaces in evaluations_list_workflows options."
         }
       },
-      "required": ["workflowId", "surface"],
+      "required": [
+        "workflowId",
+        "surface"
+      ],
       "additionalProperties": false
     }
   },
@@ -5044,7 +5666,9 @@
       "openWorldHint": false
     },
     "role": "admin",
-    "covers": ["checkWorkflowReadiness"],
+    "covers": [
+      "checkWorkflowReadiness"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -5065,7 +5689,10 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
         }
       },
-      "required": ["workflowId", "workflowVersionId"],
+      "required": [
+        "workflowId",
+        "workflowVersionId"
+      ],
       "additionalProperties": false
     }
   },
@@ -5080,7 +5707,9 @@
       "openWorldHint": true
     },
     "role": "member",
-    "covers": ["requestPluginInspection"],
+    "covers": [
+      "requestPluginInspection"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -5096,7 +5725,9 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
         }
       },
-      "required": ["pluginId"],
+      "required": [
+        "pluginId"
+      ],
       "additionalProperties": false
     }
   },
@@ -5111,7 +5742,9 @@
       "openWorldHint": false
     },
     "role": "admin",
-    "covers": ["createBrandVaultCompetitor"],
+    "covers": [
+      "createBrandVaultCompetitor"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -5143,7 +5776,10 @@
           "maxLength": 500
         }
       },
-      "required": ["name", "domain"],
+      "required": [
+        "name",
+        "domain"
+      ],
       "additionalProperties": false
     }
   },
@@ -5158,7 +5794,9 @@
       "openWorldHint": false
     },
     "role": "member",
-    "covers": ["submitFeedbackReport"],
+    "covers": [
+      "submitFeedbackReport"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -5178,7 +5816,11 @@
         "outcome": {
           "description": "How the task ended: succeeded, friction or blocked.",
           "type": "string",
-          "enum": ["succeeded", "friction", "blocked"]
+          "enum": [
+            "succeeded",
+            "friction",
+            "blocked"
+          ]
         },
         "category": {
           "description": "documentation, missing_capability, error, confusing_output, access or other.",
@@ -5211,7 +5853,9 @@
           "maxLength": 200
         }
       },
-      "required": ["observation"],
+      "required": [
+        "observation"
+      ],
       "additionalProperties": false
     }
   },
@@ -5226,7 +5870,9 @@
       "openWorldHint": false
     },
     "role": "admin",
-    "covers": ["getSdkSetupLocalPlan"],
+    "covers": [
+      "getSdkSetupLocalPlan"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -5249,7 +5895,10 @@
           "description": "The repository as owner/name (--repo), any case; it must be in the plan."
         }
       },
-      "required": ["planId", "repository"],
+      "required": [
+        "planId",
+        "repository"
+      ],
       "additionalProperties": false
     }
   },
@@ -5264,7 +5913,9 @@
       "openWorldHint": false
     },
     "role": "admin",
-    "covers": ["reportSdkSetupLocalRun"],
+    "covers": [
+      "reportSdkSetupLocalRun"
+    ],
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -5302,7 +5953,12 @@
           "format": "uri"
         }
       },
-      "required": ["planId", "repositoryId", "attemptId", "report"],
+      "required": [
+        "planId",
+        "repositoryId",
+        "attemptId",
+        "report"
+      ],
       "additionalProperties": false
     }
   }
