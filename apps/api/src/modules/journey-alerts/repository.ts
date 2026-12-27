@@ -916,7 +916,7 @@ export interface OutcomeRow {
   readonly stopId: string | null;
   readonly answer: string | null;
   readonly endedAt: Date;
-  /** Who took the step that decided it; null with any basis but a name's. */
+  /** Who took the step that decided it; null where nobody is named. */
   readonly agent: string | null;
   /** Null where no step decided it, or none was read (a correction). */
   readonly agentBasis: JourneyAlertAgentBasis | null;

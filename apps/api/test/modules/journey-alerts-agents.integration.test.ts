@@ -331,15 +331,13 @@ describe('who an alert names', () => {
         stopped: [],
         job: [],
       });
-      expect(counted).toEqual(
-        Array.from({ length: 3 }, () =>
-          expect.objectContaining({
-            agent: 'Codex',
-            agent_basis: 'declared',
-            agent_model: 'gpt-6-codex',
-          }),
-        ),
-      );
+      expect(counted).toHaveLength(3);
+      for (const outcome of counted)
+        expect(outcome).toMatchObject({
+          agent: 'Codex',
+          agent_basis: 'declared',
+          agent_model: 'gpt-6-codex',
+        });
     });
   });
 
