@@ -1,6 +1,7 @@
 import type {
   JourneyActor,
   JourneyBehaviourView,
+  JourneyInspection,
   JourneyInspectionRead,
   JourneyListResponse,
   JourneyStepPage,
@@ -105,6 +106,13 @@ function withoutCrawler<T extends { actor: JourneyActor }>(record: T): T {
   return { ...record, actor: { ...record.actor, kind: 'agent' } };
 }
 
+/** An inspection as a reader from before who took its other steps reads it. */
+function withoutAttribution(value: JourneyInspection): JourneyInspection {
+  const read = { ...value };
+  delete read.attribution;
+  return read;
+}
+
 export function inspectionForReader(
   value: JourneyInspectionRead,
   reader: {
@@ -113,6 +121,7 @@ export function inspectionForReader(
     readonly wire: boolean;
     readonly wireReading: boolean;
     readonly crawler: boolean;
+    readonly attribution: boolean;
   },
 ) {
   if ('movedTo' in value) return value;
@@ -134,7 +143,7 @@ export function inspectionForReader(
     journeyFor(value.journey, { ...reader, identity: false }),
   );
   return {
-    ...value,
+    ...(reader.attribution ? value : withoutAttribution(value)),
     behaviour,
     journey: reader.crawler ? journey : withoutCrawler(journey),
   };

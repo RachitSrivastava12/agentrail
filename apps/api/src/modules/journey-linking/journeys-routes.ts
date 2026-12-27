@@ -1,6 +1,7 @@
 import {
   journeyInspectionReadSchema,
   journeyReadHeadersSchema,
+  JOURNEY_ATTRIBUTION_HEADER,
   JOURNEY_DIAGNOSTICS_HEADER,
   JOURNEY_CRAWLER_HEADER,
   JOURNEY_IDENTITY_HEADER,
@@ -123,6 +124,7 @@ export const journeysRoutes: FastifyPluginAsync<JourneysRoutesOptions> = (
           wire: request.headers[JOURNEY_WIRE_HEADER] === 'true',
           wireReading: request.headers[JOURNEY_WIRE_READING_HEADER] === 'true',
           crawler: request.headers[JOURNEY_CRAWLER_HEADER] === 'true',
+          attribution: request.headers[JOURNEY_ATTRIBUTION_HEADER] === 'true',
         },
       ),
   );
