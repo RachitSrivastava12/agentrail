@@ -72,16 +72,16 @@ function leftCalls(
  *
  * A window the linker refuses never ends the job: the service answers with
  * what to try next, half the calls down to one, then that call by proofs
- * alone, then skipping it, and the job makes each attempt a step of its own,
+ * alone, beside those right behind it that no whole link would take either,
+ * then skipping it, and the job makes each attempt a step of its own,
  * each reading afresh, so a worker that took five minutes to fail is not
  * repeated inside one step and attempts survive a restart. No refused window
- * keeps a workspace's calls pending. A refused whole attempt with more than
- * one call remembers the halved size (floored at 16) for three times that
- * refusal's duration; after a run stores anything, or the call an attempt
- * named turns out to be gone, the next step asks with no size so the service
- * starts from the remembered size (doubling back on full runs once the hold
- * ends, or clearing a floor-sized row when `proofs-only`/`skip` resolves one
- * bad call).
+ * keeps a workspace's calls pending. A refused whole attempt remembers a
+ * smaller size (half its calls, or the floor of 16 where the open journeys
+ * around one call fill a run) for three times that refusal's duration; after
+ * a run stores anything, or the call an attempt named turns out to be gone,
+ * the next step asks with no size so the service starts from the remembered
+ * size, doubling back on full runs once the hold ends.
  *
  * A wake that arrives while an arrival run is live is skipped, and its call
  * may have come after the ledger was last read. So every run that ends the
@@ -242,9 +242,9 @@ function createLinkingFunction(
             inngest.logger.info(
               {
                 attemptKind: asked?.kind ?? 'whole',
-                ...(asked?.kind === 'whole'
-                  ? { maxCalls: asked.maxCalls }
-                  : {}),
+                ...(asked === undefined || asked.kind === 'skip'
+                  ? {}
+                  : { maxCalls: asked.maxCalls }),
                 stepIndex: index,
               },
               'journey linking attempt started',
@@ -295,6 +295,7 @@ function createLinkingFunction(
                 // computed exactly as stored is left, not deleted and inserted.
                 ...(answer.kind === 'linked'
                   ? {
+                      calls: answer.calls,
                       newEvents: answer.newEvents,
                       unchangedJourneys: answer.unchangedJourneys,
                       deletedJourneys: answer.deletedJourneys,

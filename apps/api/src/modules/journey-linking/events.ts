@@ -38,7 +38,13 @@ const linkAttemptSchema = z.discriminatedUnion('kind', [
   z
     .object({ kind: z.literal('whole'), maxCalls: z.number().int().positive() })
     .strict(),
-  z.object({ kind: z.literal('proofs-only'), callId: z.uuid() }).strict(),
+  z
+    .object({
+      kind: z.literal('proofs-only'),
+      callId: z.uuid(),
+      maxCalls: z.number().int().positive().optional(),
+    })
+    .strict(),
   z
     .object({
       kind: z.literal('skip'),
