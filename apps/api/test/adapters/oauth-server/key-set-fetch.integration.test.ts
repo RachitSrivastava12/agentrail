@@ -1,34 +1,44 @@
 import { once } from 'node:events';
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout } from 'node:timers/promises';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createKeySetFetch } from '../../../src/adapters/oauth-server/key-set-fetch.js';
 
 /** An app's site, and how often each of its addresses was asked. */
 const hits = new Map<string, number>();
 const asked = (path: string) => hits.get(path) ?? 0;
+/** Answers the site has not finished sending. */
+let open: Set<ServerResponse>;
 let server: ReturnType<typeof createServer>;
 let origin: string;
 
+function sendWithoutEnd(response: ServerResponse) {
+  const chunk = Buffer.alloc(16 * 1024, ' ');
+  const more = () => {
+    while (!response.destroyed && response.write(chunk));
+  };
+  response.on('drain', more);
+  more();
+}
+
 beforeEach(async () => {
   hits.clear();
+  const sending = new Set<ServerResponse>();
+  open = sending;
   server = createServer((request, response) => {
     const path = request.url ?? '/';
     hits.set(path, asked(path) + 1);
+    sending.add(response);
+    response.on('close', () => sending.delete(response));
     if (path === '/moved') {
       response.writeHead(302, { location: '/keys' }).end();
     } else if (path === '/failing') {
-      response.writeHead(503).end();
+      sendWithoutEnd(response.writeHead(503));
     } else if (path === '/endless') {
-      const chunk = Buffer.alloc(16 * 1024, ' ');
-      const more = () => {
-        while (!response.destroyed && response.write(chunk));
-      };
-      response.on('drain', more);
-      more();
+      sendWithoutEnd(response);
     } else {
       void setTimeout(20).then(() =>
         response
@@ -93,6 +103,36 @@ describe('the sign-in server’s read of an app’s key set', () => {
       expect(asked('/keys')).toBe(0);
     },
   );
+
+  // Fails if someone reads the page that comes with a refusal, so one longer
+  // than a key set may be reads as another error, or leaves it half sent.
+  it('keeps only the status of an answer other than 200', async () => {
+    const read = createKeySetFetch({ now: () => 0 });
+    expect((await read(`${origin}/failing`)).status).toBe(503);
+    await expect.poll(() => open.size).toBe(0);
+  });
+
+  // Fails if someone drops the library's own settings from the request: its
+  // dispatcher refuses private addresses, and its signal ends a slow read.
+  it('sends the library’s dispatcher and signal, and follows no redirect', async () => {
+    const send = vi.fn<typeof fetch>(() =>
+      Promise.resolve(Response.json({ keys: [] })),
+    );
+    const settings = {
+      dispatcher: { name: 'refuses private addresses' },
+      signal: AbortSignal.timeout(2_500),
+    };
+    const address = 'https://agent.example.com/jwks.json';
+    await createKeySetFetch({ now: () => 0, fetch: send })(
+      address,
+      settings as unknown as RequestInit,
+    );
+    expect(send).toHaveBeenCalledExactlyOnceWith(address, {
+      ...settings,
+      redirect: 'error',
+    });
+    expect(send.mock.calls[0]?.[1]?.signal).toBe(settings.signal);
+  });
 
   // Fails if someone remembers a client's metadata document here, or reads it
   // by the key set's rules: the library keeps documents, and refuses their

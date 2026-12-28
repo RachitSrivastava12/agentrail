@@ -1,12 +1,12 @@
 import { lru } from 'tiny-lru';
 
 /**
- * How a sign-in server reads the key sets its clients publish (`jwks_uri`).
- * The library fetches one again on every request of a client it read from a
- * metadata document, and after every failure, however large the answer is.
- * Here each address is asked once in a while, whichever client names it. No
- * budget per host: one host's key set serves all of an app's users, so a
- * budget would refuse them together. One memory per process.
+ * How a sign-in server reads the key sets its clients publish (`jwks_uri`):
+ * each address at most once a minute, or ten seconds after a failure,
+ * whichever client names it; up to 64 KB; without following a redirect; one
+ * read shared by the requests that wait for it. There is no budget per host,
+ * since one host's key set serves all of an app's users. One memory per
+ * process.
  */
 
 /** As long as the library itself holds a key set it read. */
@@ -20,7 +20,8 @@ const REMEMBERED_ADDRESSES = 500;
 interface Answer {
   readonly status: number;
   readonly headers: Headers;
-  readonly body: Buffer;
+  /** Null for a status other than 200, which is all the library reads then. */
+  readonly body: Uint8Array<ArrayBuffer> | null;
 }
 
 interface Asked {
@@ -46,7 +47,14 @@ export function createKeySetFetch(options: {
 
   async function read(url: string, init: RequestInit): Promise<Answer> {
     // The keys are the ones at the address the client named, nowhere else.
+    // The library's own settings go with it: a dispatcher that refuses private
+    // addresses, and a signal that ends the read after 2.5 seconds.
     const response = await send(url, { ...init, redirect: 'error' });
+    const headers = new Headers();
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      return { status: response.status, headers, body: null };
+    }
     const sent: AsyncIterable<Uint8Array> | [] = response.body ?? [];
     const chunks: Uint8Array[] = [];
     let size = 0;
@@ -56,12 +64,15 @@ export function createKeySetFetch(options: {
       chunks.push(chunk);
     }
     // What the library reads the key set's freshness from.
-    const headers = new Headers();
     for (const name of ['cache-control', 'expires']) {
       const value = response.headers.get(name);
       if (value !== null) headers.set(name, value);
     }
-    return { status: response.status, headers, body: Buffer.concat(chunks) };
+    return {
+      status: response.status,
+      headers,
+      body: new Uint8Array(Buffer.concat(chunks)),
+    };
   }
 
   function ask(url: string, init: RequestInit): Asked {
@@ -91,10 +102,6 @@ export function createKeySetFetch(options: {
       remembered.set(url, asked);
     }
     const { status, headers, body } = await asked.answer;
-    // A status other than 200 is all the library needs of a refusal.
-    return new Response(status === 200 ? new Uint8Array(body) : null, {
-      status,
-      headers,
-    });
+    return new Response(body, { status, headers });
   };
 }
