@@ -9,6 +9,8 @@ export interface CallToCount {
   readonly ranges: readonly ReopenRange[];
   /** The join keys its events hold, by their SHA-256. */
   readonly keySha256s: readonly string[];
+  /** The open journeys holding one of those keys, a row a key and journey. */
+  readonly joins: readonly KeyHolder[];
 }
 
 /** An open journey near these calls, by its row's own counts. */
@@ -24,6 +26,31 @@ export interface JourneyNearby {
 export interface KeyHolder {
   readonly journey_id: string;
   readonly last_received_at: Date;
+  readonly events: number;
+}
+
+/**
+ * Of these calls, from the first, those whose events a run holds at once with
+ * every journey they join: past that it would be refused, and read again at
+ * half as many. The first is always one, since alone it links beside a journey
+ * too long to reopen.
+ */
+export function callsOneRunHolds<Call extends CallToCount>(
+  calls: readonly Call[],
+  most: { readonly events: number; readonly journeys: number },
+): Call[] {
+  const joined = new Set<string>();
+  let events = 0;
+  const past = calls.findIndex((call) => {
+    events += call.newEvents;
+    for (const journey of call.joins)
+      if (!joined.has(journey.journey_id)) {
+        joined.add(journey.journey_id);
+        events += journey.events;
+      }
+    return events > most.events || joined.size > most.journeys;
+  });
+  return calls.slice(0, past === -1 ? calls.length : Math.max(past, 1));
 }
 
 /**
@@ -47,47 +74,42 @@ export interface KeyHolder {
 export function crowdedCalls(input: {
   readonly calls: readonly CallToCount[];
   readonly nearby: readonly JourneyNearby[];
-  /** The open journeys holding each of the calls' keys. */
-  readonly holdersOf: ReadonlyMap<string, readonly KeyHolder[]>;
-  /** Every key each of those journeys holds. */
-  readonly keysOf: ReadonlyMap<
+  /** The keys each journey they join holds that another of those holds too. */
+  readonly heldTogether: ReadonlyMap<
     string,
     readonly { readonly key_sha256: string }[]
   >;
   readonly windowMs: number;
   readonly eventsPerRun: number;
 }): number {
-  const { calls, nearby, holdersOf, keysOf, windowMs, eventsPerRun } = input;
+  const { calls, nearby, heldTogether, windowMs, eventsPerRun } = input;
   const [first, ...behind] = calls;
   // A call with no event of its own is one a proof may have nothing to join
   // by (frames alone): it is tried, and reported, by itself.
   if (first === undefined || first.newEvents === 0)
     return Math.min(calls.length, 1);
-  const joinedBy = (call: CallToCount) =>
-    call.keySha256s.flatMap((key) => holdersOf.get(key) ?? []);
-  const keysReached = (call: CallToCount, joined: readonly KeyHolder[]) => [
+  const keysReached = (call: CallToCount) => [
     ...call.keySha256s,
-    ...joined.flatMap(({ journey_id }) =>
-      (keysOf.get(journey_id) ?? []).map((row) => row.key_sha256),
+    ...call.joins.flatMap(({ journey_id }) =>
+      (heldTogether.get(journey_id) ?? []).map((row) => row.key_sha256),
     ),
   ];
   const rebuilt = new Set<string>();
   const reached = new Set<string>();
-  const take = (keys: readonly string[], joined: readonly KeyHolder[]) => {
-    for (const key of keys) reached.add(key);
-    for (const { journey_id } of joined) rebuilt.add(journey_id);
+  const take = (call: CallToCount) => {
+    for (const key of keysReached(call)) reached.add(key);
+    for (const { journey_id } of call.joins) rebuilt.add(journey_id);
   };
-  const firstJoins = joinedBy(first);
-  take(keysReached(first, firstJoins), firstJoins);
+  take(first);
   let crowded = 1;
   for (const call of behind) {
     const settledBeforeMs = call.receivedAtMs - windowMs;
-    const joined = joinedBy(call);
-    const keys = keysReached(call, joined);
     if (
-      keys.some((key) => reached.has(key)) ||
-      joined.some(
-        (journey) => journey.last_received_at.getTime() < settledBeforeMs,
+      keysReached(call).some((key) => reached.has(key)) ||
+      call.joins.some(
+        (journey) =>
+          rebuilt.has(journey.journey_id) ||
+          journey.last_received_at.getTime() < settledBeforeMs,
       )
     )
       return crowded;
@@ -103,7 +125,7 @@ export function crowdedCalls(input: {
       )
         held += journey.events;
     if (held <= eventsPerRun) return crowded;
-    take(keys, joined);
+    take(call);
     crowded += 1;
   }
   return crowded;

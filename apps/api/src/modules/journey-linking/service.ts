@@ -24,7 +24,7 @@ import {
   journeySnapshotsOf,
   replacingStale,
 } from './diff.js';
-import { crowdedCalls } from './crowded-calls.js';
+import { callsOneRunHolds, crowdedCalls } from './crowded-calls.js';
 import { chooseFrameBatches } from './frames.js';
 import {
   coverageOf,
@@ -40,8 +40,9 @@ import {
   findLatestRunId,
   findLinkedEventIds,
   countLiveSourcesBySurface,
+  IDS_PER_READ,
   findHoldersOfKeys,
-  findKeysOfJourneys,
+  findKeysHeldTogether,
   findKeysOfOpenJourneys,
   findLiveWorkspaceLinking,
   findOpenJourneyIdsByEventPage,
@@ -551,7 +552,7 @@ function tooManyFramesDetail(
   return `The window holds ${String(stretch.chosen.frames)} frames of ${counted(stretch.pageViews, 'page view', 'page views')}, past the ${String(framesPerRun)} a link takes, in ${counted(stretch.callIds.length, 'call', 'calls')} and ${counted(stretch.openJourneyIds.length, 'reopened journey', 'reopened journeys')}.`;
 }
 
-/** As `tooManyEventsDetail`, for a window whose journeys' traces cannot all be read. */
+/** As `tooManyEventsDetail`, for a window whose traces cannot all be read. */
 function tooManySpansDetail(
   stretch: {
     readonly callIds: readonly string[];
@@ -559,7 +560,7 @@ function tooManySpansDetail(
   },
   spansPerRun: number,
 ): string {
-  return `The window's reopened journeys hold more than the ${String(spansPerRun)} spans a link reads, in ${counted(stretch.callIds.length, 'call', 'calls')} and ${counted(stretch.openJourneyIds.length, 'reopened journey', 'reopened journeys')}.`;
+  return `The window's traces hold more than the ${String(spansPerRun)} spans a link reads, in ${counted(stretch.callIds.length, 'call', 'calls')} and ${counted(stretch.openJourneyIds.length, 'reopened journey', 'reopened journeys')}.`;
 }
 
 /**
@@ -1446,29 +1447,53 @@ export function createJourneyLinkingService(deps: {
         ),
         (group) => group.call_id,
       );
+      const keySha256sOf = new Map(
+        calls.map((call) => [
+          call.id,
+          joinKeySha256sOf(
+            eventsOf.get(call.id) ?? [],
+            work.get(call.id) ?? [],
+          ),
+        ]),
+      );
+      const holdersOf = Map.groupBy(
+        await findHoldersOfKeys(tx, {
+          ...scope,
+          settledBefore,
+          keySha256s: [...new Set([...keySha256sOf.values()].flat())],
+        }),
+        (row) => row.key_sha256,
+      );
       const toCount = calls.map((call) => {
         const events = eventsOf.get(call.id) ?? [];
+        const keySha256s = keySha256sOf.get(call.id) ?? [];
         return {
           receivedAtMs: call.received_at.getTime(),
           newEvents: events.length,
           ranges: reach.journeys(events),
-          keySha256s: joinKeySha256sOf(events, work.get(call.id) ?? []),
+          keySha256s,
+          joins: keySha256s.flatMap((key) => holdersOf.get(key) ?? []),
         };
       });
-      const holders = await findHoldersOfKeys(tx, {
-        ...scope,
-        settledBefore,
-        keySha256s: [...new Set(toCount.flatMap((call) => call.keySha256s))],
+      const held = callsOneRunHolds(toCount, {
+        events: eventsPerRun,
+        journeys: IDS_PER_READ,
       });
-      const keys = await findKeysOfJourneys(tx, {
-        ...scope,
-        journeyIds: [...new Set(holders.map((row) => row.journey_id))],
-      });
+      if (held.length === 1) return 1;
+      const joined = new Set(
+        held.flatMap((call) => call.joins.map((row) => row.journey_id)),
+      );
+      const heldTogether =
+        joined.size < 2
+          ? []
+          : await findKeysHeldTogether(tx, {
+              ...scope,
+              journeyIds: [...joined],
+            });
       return crowdedCalls({
-        calls: toCount,
+        calls: held,
         nearby,
-        holdersOf: Map.groupBy(holders, (row) => row.key_sha256),
-        keysOf: Map.groupBy(keys, (row) => row.journey_id),
+        heldTogether: Map.groupBy(heldTogether, (row) => row.journey_id),
         windowMs,
         eventsPerRun,
       });
@@ -1595,6 +1620,7 @@ export function createJourneyLinkingService(deps: {
     scope: WorkspaceScope,
     stretch: Extract<Awaited<ReturnType<typeof readStretch>>, { kind: 'fits' }>,
     since: Date,
+    proofsOnly: boolean,
   ) {
     const { raw, parts } = read;
     const telemetry = await readTelemetry(
@@ -1614,13 +1640,19 @@ export function createJourneyLinkingService(deps: {
       parts.spans = telemetry.spans;
       parts.log_summaries = telemetry.logs;
     }
-    if (
-      stretch.memberEvents.some(
-        (event) =>
-          event.span !== null &&
-          telemetry.deferredTraceIds.has(event.span.traceId),
-      )
-    )
+    const memberDeferred = stretch.memberEvents.some(
+      (event) =>
+        event.span !== null &&
+        telemetry.deferredTraceIds.has(event.span.traceId),
+    );
+    // Calls linked together share one budget of spans that each would have to
+    // itself. A step linked without its spans is split from the steps they
+    // join it to, for good, so none of them may wait for a later run.
+    const crowdDeferred =
+      proofsOnly &&
+      stretch.callIds.length > 1 &&
+      (stretch.selected.leftWork || telemetry.deferredTraceIds.size > 0);
+    if (memberDeferred || crowdDeferred)
       return {
         kind: 'past-budget',
         callIds: stretch.callIds,
@@ -1820,7 +1852,13 @@ export function createJourneyLinkingService(deps: {
     if (stretch.kind === 'past-budget')
       return { ...stretch, resolvedAttempt } as const;
     const since = new Date(startedAt.getTime() - windowMs);
-    const finished = await finishRead(read, scope, stretch, since);
+    const finished = await finishRead(
+      read,
+      scope,
+      stretch,
+      since,
+      resolvedAttempt.kind === 'proofs-only',
+    );
     if (finished.kind === 'past-budget')
       return { ...finished, resolvedAttempt } as const;
     return {
@@ -1939,7 +1977,13 @@ export function createJourneyLinkingService(deps: {
           stretch.chosen.frames > framesPerRun
         )
           return { parts, finished: false };
-        const result = await finishRead(context, scope, stretch, coverageSince);
+        const result = await finishRead(
+          context,
+          scope,
+          stretch,
+          coverageSince,
+          attempt.kind === 'proofs-only',
+        );
         return { parts, finished: result.kind === 'read' };
       },
     });

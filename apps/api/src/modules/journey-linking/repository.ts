@@ -629,25 +629,39 @@ export function findHoldersOfKeys(
         'linked_journey_keys.key_sha256',
         'linked_journey_keys.journey_id',
         'linked_journeys.last_received_at',
+        'linked_journeys.events',
       ])
       .execute(),
   );
 }
 
-/** Every join key these journeys hold, by its SHA-256, a row a key and journey. */
-export function findKeysOfJourneys(
+/**
+ * The join keys more than one of these journeys holds, by their SHA-256, a
+ * row a key and journey. Read at once, for at most `IDS_PER_READ` journeys: a
+ * key held in two reads would look held once in each.
+ */
+export function findKeysHeldTogether(
   executor: DatabaseExecutor,
   input: WorkspaceScope & { readonly journeyIds: readonly string[] },
 ) {
-  return readInChunks(input.journeyIds, IDS_PER_READ, (journeyIds) =>
-    executor
-      .selectFrom('linked_journey_keys')
-      .select(['journey_id', 'key_sha256'])
-      .where('org_id', '=', input.orgId)
-      .where('workspace_id', '=', input.workspaceId)
-      .where('journey_id', '=', sql<string>`any(${journeyIds}::text[])`)
-      .execute(),
-  );
+  const held = executor
+    .selectFrom('linked_journey_keys')
+    .select((eb) => [
+      'journey_id',
+      'key_sha256',
+      eb.fn
+        .countAll()
+        .over((over) => over.partitionBy('key_sha256'))
+        .as('holders'),
+    ])
+    .where('org_id', '=', input.orgId)
+    .where('workspace_id', '=', input.workspaceId)
+    .where('journey_id', '=', sql<string>`any(${input.journeyIds}::text[])`);
+  return executor
+    .selectFrom(held.as('held'))
+    .select(['journey_id', 'key_sha256'])
+    .where('holders', '>', 1)
+    .execute();
 }
 
 /**

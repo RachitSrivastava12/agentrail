@@ -135,6 +135,43 @@ const LOG: TelemetryLog = {
   body: null,
 };
 
+/** A step at the edge, in no trace: one of a crowd of them. */
+function visitor(id: string, extra: Partial<IngestEvent> = {}): IngestEvent {
+  return appStep(id, '0'.repeat(32), 'curl/8.7.1', {
+    surface: 'edge',
+    span: null,
+    ...extra,
+  });
+}
+
+/** The open linker, reopening every journey within a second of a new event. */
+const near: LinkingEngine = {
+  ...createJourneyLinkingEngine(),
+  reach: () => ({
+    journeys: (events) =>
+      events
+        .map(({ start }) => ({ fromMs: start - 1_000, toMs: start + 1_000 }))
+        .sort((a, b) => a.fromMs - b.fromMs),
+    witnesses: () => [],
+  }),
+};
+
+/** What makes a crowd of `crowdIn`'s steps: a run holds fewer than they are. */
+const IN_A_CROWD = { engine: near, eventsPerRun: 10 };
+const after = (ms: number) => new Date(NOW.getTime() + ms);
+
+const MIDDLE_SPAN = 'a'.repeat(16);
+/** This step's span and two inside it, one in the other. */
+function chainOf(step: IngestEvent): TelemetrySpan[] {
+  const top = spanOf(step);
+  const inside = { ...top, entryEventId: null };
+  return [
+    top,
+    { ...inside, spanId: MIDDLE_SPAN, parentSpanId: top.spanId },
+    { ...inside, spanId: 'b'.repeat(16), parentSpanId: MIDDLE_SPAN },
+  ];
+}
+
 /** The store the runs ask: a crawler opened every trace here but the proxy's. */
 function rawReaderOf(crawlerTraces: RawEventStore['crawlerTraces']) {
   return {
@@ -249,13 +286,15 @@ async function workspaceIn(
     /** Sends these events as a server SDK does, beside its span and log records. */
     async sendOtlp(
       events: readonly IngestEvent[],
-      spans: TelemetrySpan[],
+      spans: readonly TelemetrySpan[],
+      at = NOW,
       logs: TelemetryLog[] = [],
     ) {
+      clock.now = at;
       await ingest.ingestOtlp(
         { ...sender, kind: 'node' },
         {
-          spans,
+          spans: [...spans],
           logs,
           events: events.map((event) => ({
             hashKeyId: '0123456789abcdef',
@@ -349,6 +388,31 @@ async function workspaceIn(
         calls: calls.map((row) => row.id),
         traces: work.map((row) => row.trace_id),
       };
+    },
+  };
+}
+
+/** A workspace that linked twelve steps at one moment, after these spans. */
+async function crowdIn(
+  core: Core,
+  name: string,
+  spans: readonly TelemetrySpan[],
+) {
+  const workspace = await workspaceIn(core, 'postgres', name);
+  await workspace.sendOtlp(
+    Array.from({ length: 12 }, (_, at) => visitor(`crowd-${String(at)}`)),
+    spans,
+  );
+  expect((await workspace.link()).kind).toBe('linked');
+  type Options = Parameters<typeof workspace.link>[1];
+  return {
+    ...workspace,
+    /** The run by proofs that follows a refused whole one. */
+    async linkCrowd(options: Options) {
+      const refused = await workspace.link(undefined, options);
+      if (refused.kind !== 'fall-back') throw new Error('expected fall-back');
+      expect(refused.next.kind).toBe('proofs-only');
+      return workspace.link(refused.next, options);
     },
   };
 }
@@ -473,11 +537,9 @@ describe("a crawler's request, once its edge step is dropped", () => {
         { ...half, span: { ...half.span!, parentSpanId: null } },
         appStep('behind-proxy', proxied, 'node'),
       ]);
-      await workspace.sendOtlp(
-        [],
-        [query],
-        [{ ...LOG, traceId: signedIn, spanId: query.spanId }],
-      );
+      await workspace.sendOtlp([], [query], NOW, [
+        { ...LOG, traceId: signedIn, spanId: query.spanId },
+      ]);
       expect(
         await workspace.link(undefined, { telemetrySpansPerRun: 0 }),
       ).toMatchObject({ kind: 'linked', newEvents: 1 });
@@ -537,6 +599,7 @@ describe("a crawler's request, once its edge step is dropped", () => {
       await workspace.sendOtlp(
         [visit, kept],
         [visit, notHereYet, kept].map(spanOf),
+        NOW,
         [LOG],
       );
       expect(
@@ -626,25 +689,6 @@ describe("a crawler's request, once its edge step is dropped", () => {
   // too if someone stops linking calls together wherever crawlers are dropped.
   it("does not count a crawler's step that only a later call would keep", async () => {
     await withCore(async (core) => {
-      const near: LinkingEngine = {
-        ...createJourneyLinkingEngine(),
-        reach: () => ({
-          journeys: (events) =>
-            events
-              .map(({ start }) => ({
-                fromMs: start - 1_000,
-                toMs: start + 1_000,
-              }))
-              .sort((a, b) => a.fromMs - b.fromMs),
-          witnesses: () => [],
-        }),
-      };
-      const visitor = (id: string, extra: Partial<IngestEvent> = {}) =>
-        appStep(id, '0'.repeat(32), 'curl/8.7.1', {
-          surface: 'edge',
-          span: null,
-          ...extra,
-        });
       const helper = appStep('helper', signingUp, 'node');
       const signUp = appStep('sign-up', signingUp, 'node', {
         surface: 'auth',
@@ -679,6 +723,63 @@ describe("a crawler's request, once its edge step is dropped", () => {
       expect(
         await callsInOneRun('in-the-crowd', [[helper, visitor('second')]]),
       ).toBe(2);
+    });
+  });
+
+  // Fails if calls linked together share the spans a run reads, which each has
+  // to itself in a run of its own: a step whose trace had no room would be
+  // split for good from the step its spans join it to, and spans that came
+  // without their step would be left to a run that may guess.
+  it("reads fewer of a crowd's calls again when their traces pass a run together", async () => {
+    await withCore(async (core) => {
+      const first = appStep('first', signedIn, 'node');
+      const parent = appStep('parent', callingTool, 'node');
+      const inside = appStep('child', callingTool, 'node');
+      const child = {
+        ...inside,
+        span: { ...inside.span!, parentSpanId: MIDDLE_SPAN },
+      };
+      for (const [name, early, events, late] of [
+        ['late-steps', chainOf(parent), [parent, child], []],
+        ['late-spans', [], [visitor('second')], chainOf(parent)],
+      ] as const) {
+        const workspace = await crowdIn(core, name, early);
+        const options = { ...IN_A_CROWD, telemetrySpansPerRun: 5 };
+        await workspace.sendOtlp([first], chainOf(first), after(1));
+        await workspace.sendOtlp(events, late, after(2));
+        const together = await workspace.linkCrowd(options);
+        expect(together).toMatchObject({
+          kind: 'fall-back',
+          next: { kind: 'proofs-only', maxCalls: 1 },
+        });
+        if (together.kind !== 'fall-back')
+          throw new Error('expected fall-back');
+        const alone = { kind: 'linked', calls: 1 };
+        expect(await workspace.link(together.next, options)).toMatchObject(
+          alone,
+        );
+        expect(await workspace.linkCrowd(options)).toMatchObject(alone);
+        expect(await workspace.pending()).toEqual({ calls: [], traces: [] });
+        const linked = await workspace.linked();
+        expect(linked.get('child')).toBe(linked.get('parent'));
+      }
+    });
+  });
+
+  // Fails if one call whose own spans pass a run is refused for it: with no
+  // smaller run to try, the call would be skipped, and its steps lost.
+  it('links one call of a crowd whose spans pass a run, and leaves them pending', async () => {
+    await withCore(async (core) => {
+      const workspace = await crowdIn(core, 'one-call', []);
+      const step = appStep('first', signedIn, 'node');
+      await workspace.sendOtlp([step], chainOf(step), after(1));
+      expect(
+        await workspace.linkCrowd({ ...IN_A_CROWD, telemetrySpansPerRun: 2 }),
+      ).toMatchObject({ kind: 'linked', calls: 1, newEvents: 1 });
+      expect(await workspace.pending()).toEqual({
+        calls: [],
+        traces: [signedIn],
+      });
     });
   });
 

@@ -733,10 +733,10 @@ describe('remembering a workspace’s linking window size after a refusal', () =
     });
   });
 
-  // Fails if someone gives several calls the rule for one: a call the
-  // journeys it shares a key with are too long for links on its own, so
+  // Fails if someone takes calls into one run by their crowd alone and lets
+  // that run leave out journeys too long for it, as one call by itself does:
   // calls whose journeys fit one at a time would lose the join.
-  it("reads fewer of a crowd's calls again when the journeys they share keys with pass a run together", async () => {
+  it("links a crowd's calls apart when the journeys they share keys with pass a run together", async () => {
     await withApiDatabaseTestFixture(async ({ runtime }) => {
       const clock = { now: NOW };
       const { engine } = reachingEngine();
@@ -768,6 +768,51 @@ describe('remembering a workspace’s linking window size after a refusal', () =
         expect(journeys[`joins-${joined}-0`]).toBe(journeys[`${joined}-0`]);
       }
       expect((await small.link(crowd.scope)).kind).toBe('up-to-date');
+    });
+  });
+
+  // Fails if a run is not told of a key that two of its calls' journeys hold
+  // and neither call does: its proofs would weigh both journeys at once.
+  it("links a crowd's calls apart when the journeys they join share a key of their own", async () => {
+    await withApiDatabaseTestFixture(async ({ runtime }) => {
+      const clock = { now: NOW };
+      const { engine } = reachingEngine();
+      const callsInOneRun = async (name: string, sharedKey: boolean) => {
+        const crowd = await workspace(runtime, name, clock, {
+          engine,
+          maxCallsPerRun: 64,
+        });
+        const at = NOW.getTime();
+        await crowd.sendCalls('x', 3, at, 'x');
+        await crowd.sendCalls('y', 3, at, 'y');
+        await crowd.sendCalls('beside', 8, at, 'beside');
+        expect((await crowd.linking.link(crowd.scope)).kind).toBe('linked');
+        const journeys = await journeyOfEvents(runtime, crowd.scope);
+        if (sharedKey)
+          await runtime.db
+            .insertInto('linked_journey_keys')
+            .values(
+              [journeys['x-0'], journeys['y-0']].map((id) => ({
+                org_id: crowd.scope.orgId,
+                workspace_id: crowd.scope.workspaceId,
+                journey_id: id!,
+                key_sha256: 'a'.repeat(64),
+              })),
+            )
+            .execute();
+        for (const session of ['x', 'y']) {
+          clock.now = new Date(clock.now.getTime() + 1);
+          await crowd.sendCalls(`joins-${session}`, 1, at + 200, session);
+        }
+        const small = crowd.linkingWith({ eventsPerRun: 8 });
+        const refused = await small.link(crowd.scope);
+        if (refused.kind !== 'fall-back') throw new Error('expected fall-back');
+        const linked = await small.link(crowd.scope, refused.next);
+        if (linked.kind !== 'linked') throw new Error('expected linked');
+        return linked.calls;
+      };
+      expect(await callsInOneRun('crowd-keys-apart', false)).toBe(2);
+      expect(await callsInOneRun('crowd-keys-shared', true)).toBe(1);
     });
   });
 

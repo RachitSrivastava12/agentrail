@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  callsOneRunHolds,
   crowdedCalls,
   type CallToCount,
   type JourneyNearby,
@@ -15,6 +16,7 @@ function call(atMs: number, overrides: Partial<CallToCount> = {}): CallToCount {
     newEvents: 1,
     ranges: [{ fromMs: atMs - 1_000, toMs: atMs + 1_000 }],
     keySha256s: [],
+    joins: [],
     ...overrides,
   };
 }
@@ -32,7 +34,12 @@ function journey(id: string, events: number, endMs: number): JourneyNearby {
 
 /** An open journey holding these keys, last received at that time. */
 function holder(id: string, keys: readonly string[], receivedAtMs: number) {
-  return { id, keys, last_received_at: new Date(receivedAtMs) };
+  return {
+    journey_id: id,
+    keys,
+    last_received_at: new Date(receivedAtMs),
+    events: 1,
+  };
 }
 
 function crowded(
@@ -40,18 +47,25 @@ function crowded(
   nearby: readonly JourneyNearby[],
   holders: readonly ReturnType<typeof holder>[] = [],
 ) {
-  const rows = holders.flatMap(({ id, keys, last_received_at }) =>
-    keys.map((key_sha256) => ({
-      journey_id: id,
-      key_sha256,
-      last_received_at,
-    })),
+  const heldTogether = new Map(
+    holders.map((one) => [
+      one.journey_id,
+      one.keys
+        .filter((key) =>
+          holders.some((other) => other !== one && other.keys.includes(key)),
+        )
+        .map((key_sha256) => ({ key_sha256 })),
+    ]),
   );
   return crowdedCalls({
-    calls,
+    calls: calls.map((one) => ({
+      ...one,
+      joins: holders.filter((held) =>
+        held.keys.some((key) => one.keySha256s.includes(key)),
+      ),
+    })),
     nearby,
-    holdersOf: Map.groupBy(rows, (row) => row.key_sha256),
-    keysOf: Map.groupBy(rows, (row) => row.journey_id),
+    heldTogether,
     windowMs: 30 * MINUTE,
     eventsPerRun: 10,
   });
@@ -97,9 +111,9 @@ describe('which calls one proofs-only run may link', () => {
     expect(crowded([plain[0], keyed, plain[1]], near, elsewhere)).toBe(3);
   });
 
-  // Fails if someone links together two calls that share a key, or whose
-  // journeys share one neither call holds: the proofs then weigh every step
-  // holding that key at once, where a run a call would weigh some.
+  // Fails if someone links together two calls that share a key or a journey,
+  // or whose journeys share a key neither call holds: the proofs then weigh
+  // every step holding that key at once, where a run a call would weigh some.
   it('ends before a call that shares a key with an earlier one, or whose journeys do', () => {
     const near = [journey('crowd', 10, 10_000)];
     const keyed = (key: string) => call(2_000, { keySha256s: [key] });
@@ -110,6 +124,11 @@ describe('which calls one proofs-only run may link', () => {
       crowded([other, keyed('a'), keyed('b')], near, [
         holder('one', ['a', 'both'], 10_000),
         holder('two', ['b', 'both'], 10_000),
+      ]),
+    ).toBe(2);
+    expect(
+      crowded([other, keyed('a'), keyed('b')], near, [
+        holder('one', ['a', 'b'], 10_000),
       ]),
     ).toBe(2);
   });
@@ -136,5 +155,24 @@ describe('which calls one proofs-only run may link', () => {
     expect(
       crowded([call(1_000, { newEvents: 0, ranges: [] }), call(2_000)], near),
     ).toBe(1);
+  });
+});
+
+describe('which calls one run holds with the journeys they join', () => {
+  // Fails if someone takes calls past what a run may hold, whose keys are then
+  // all read for a run that would be refused; counts twice a journey two calls
+  // join; or leaves out the first call, which links alone beside a journey too
+  // long to reopen.
+  it('stops before the call that passes a limit, and always takes the first', () => {
+    const joining = (id: string, events: number) =>
+      call(1_000, { joins: [{ ...holder(id, [], 1_000), events }] });
+    const calls = [joining('x', 4), joining('x', 4), joining('y', 5)];
+    const held = (events: number, journeys: number) =>
+      callsOneRunHolds(calls, { events, journeys }).length;
+    // 3 events of their own, 4 in x and 5 in y.
+    expect(held(12, 2)).toBe(3);
+    expect(held(11, 2)).toBe(2);
+    expect(held(12, 1)).toBe(2);
+    expect(held(1, 0)).toBe(1);
   });
 });
