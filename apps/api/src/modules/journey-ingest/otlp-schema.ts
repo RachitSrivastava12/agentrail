@@ -84,7 +84,8 @@ export const otlpSpanSchema = z.object({
   traceId,
   spanId,
   parentSpanId: z.union([spanId, z.literal('')]).optional(),
-  name: text.min(1),
+  // OTLP allows an empty span name (equivalent to an unknown name).
+  name: text,
   kind: z.number().int().min(0).max(5).default(0),
   startTimeUnixNano: nanos,
   endTimeUnixNano: nanos,

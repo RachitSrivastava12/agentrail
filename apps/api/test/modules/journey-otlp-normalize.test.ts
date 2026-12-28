@@ -363,6 +363,25 @@ describe('OTLP journey normalization', () => {
     });
   });
 
+  // Fails if an OTLP span with an empty name refuses the export and loses good spans beside it.
+  it('accepts spans with an empty name beside named spans', () => {
+    const batch = normalizeOtlp({
+      signal: 'traces',
+      request: {
+        resourceSpans: [
+          resource([
+            span(ENTRY, 2, { name: '' }),
+            span(CHILD, 2, { name: 'GET /orders' }),
+          ]),
+        ],
+      },
+    });
+    expect(batch.spans.map((record) => record.name)).toEqual([
+      '',
+      'GET /orders',
+    ]);
+  });
+
   // Fails if malformed IDs/times/service identity reach stored proof input.
   it.each([
     { traceId: '0'.repeat(32) },
