@@ -7,6 +7,12 @@ type Node = DefaultTreeAdapterMap['node'];
 type Element = DefaultTreeAdapterMap['element'];
 
 const LINK_LABEL_MAX_CHARS = 300;
+/** An `<a>` with one of these runs or shows something in place, so it is no link. */
+const SCHEMES_THAT_LEAD_NOWHERE: ReadonlySet<string> = new Set([
+  'javascript:',
+  'data:',
+  'vbscript:',
+]);
 
 /** Collapses whitespace and control characters to one space and caps length without splitting a surrogate pair. */
 function linkLabel(value: string): string {
@@ -340,9 +346,11 @@ function readPage(html: string, base: string): PageFacts {
     }
     if (tag === 'a') {
       const href = attr(node, 'href');
-      if (href && !href.startsWith('javascript:') && URL.canParse(href, base)) {
+      const target =
+        href && URL.canParse(href, base) ? new URL(href, base) : undefined;
+      if (target && !SCHEMES_THAT_LEAD_NOWHERE.has(target.protocol)) {
         links.push({
-          href: new URL(href, base).href,
+          href: target.href,
           text:
             linkLabel(textOf(node)) ||
             linkLabel(attr(node, 'aria-label')) ||
