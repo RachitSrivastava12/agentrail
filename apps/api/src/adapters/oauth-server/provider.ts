@@ -83,10 +83,18 @@ export interface ConnectedAppAuthServerConfig {
   readonly now: () => Date;
 }
 
+/**
+ * The one MCP server a sign-in is for: `fallback` when it names none. A host
+ * may send the same one twice. Two different ones are refused: the approval
+ * page shows one, and the grant covers one.
+ */
 function resourceOf(value: unknown, fallback: string): string {
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value) && typeof value[0] === 'string') return value[0];
-  return fallback;
+  const named = new Set([value ?? []].flat());
+  const [resource = fallback] = named;
+  if (named.size > 1 || typeof resource !== 'string') {
+    throw new errors.InvalidTarget('only one resource may be requested');
+  }
+  return resource;
 }
 
 /** The library would fetch a client's metadata document unprotected. */
@@ -240,9 +248,22 @@ export function createConnectedAppAuthServer(
         // WorkOS's behaviour today: the full server is the default resource.
         defaultResource: () => config.resource,
         useGrantedResource: () => true,
-        getResourceServerInfo: (_ctx, resourceIndicator) => {
+        getResourceServerInfo: (ctx, resourceIndicator) => {
           if (!resources.has(resourceIndicator)) {
             throw new errors.InvalidTarget();
+          }
+          if (ctx.oidc.route === 'token') {
+            // Only the server the person approved, whatever else the code or
+            // refresh token names.
+            const approved =
+              ctx.oidc.entities.Grant?.getResourceScope(resourceIndicator);
+            if (approved !== MCP_SCOPE) {
+              throw new errors.InvalidTarget(
+                'this sign-in was not approved for that resource',
+              );
+            }
+          } else {
+            resourceOf(ctx.oidc.params?.resource, config.resource);
           }
           return resourceServerInfo(resourceIndicator);
         },
