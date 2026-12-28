@@ -188,7 +188,7 @@ const definitions: AgentTool[] = [
     description: `Changes the name or description of one topic. ${updateNote}`,
     annotations: OVERWRITES,
     role: 'admin',
-    content: 'workspace',
+    content: 'third_party',
     chat: true,
     input: z
       .object({

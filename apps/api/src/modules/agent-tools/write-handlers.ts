@@ -265,10 +265,11 @@ function lastAttemptSentence(
       return 'Its last attempt did the job.';
     case 'located':
       return 'Its last attempt found where the job is done.';
-    case 'stopped':
-      return last.stoppedBy === null
-        ? 'Its last attempt was stopped by the product.'
-        : `Its last attempt was stopped by the product: ${last.stoppedBy}`;
+    case 'stopped': {
+      const quote = last.stoppedBy?.trim();
+      if (!quote) return 'Its last attempt was stopped by the product.';
+      return `Its last attempt was stopped by the product: ${quote.endsWith('.') ? quote : `${quote}.`}`;
+    }
     default:
       return 'Its last attempt could not be made on this surface.';
   }

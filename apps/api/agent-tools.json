@@ -3815,7 +3815,7 @@
       "openWorldHint": false
     },
     "role": "member",
-    "content": "workspace",
+    "content": "third_party",
     "covers": [
       "listTopics"
     ],
@@ -4480,7 +4480,7 @@
       "openWorldHint": false
     },
     "role": "admin",
-    "content": "workspace",
+    "content": "third_party",
     "covers": [
       "updateTopic"
     ],

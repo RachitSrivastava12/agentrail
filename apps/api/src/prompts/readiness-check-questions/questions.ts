@@ -6,8 +6,9 @@ import type { ClefQuestion } from '../../ports/clef.js';
 /**
  * The closed questions some readiness checks are judged by. Version 2 of the
  * two link questions (`public-api-docs`, `developer-portal`) reads the
- * homepage's real links alone, with site values escaped for XML tags; version
- * 1 was measured on the captured sites with a published verdict (2026-10-11).
+ * homepage's real links alone, and version 2 of `onboarding-signals` reads the
+ * full homepage evidence with site values escaped for XML tags; version 1 was
+ * measured on the captured sites with a published verdict (2026-10-11).
  * A change of wording or input is a new version: the id and version are stored
  * with every answer.
  */
@@ -47,7 +48,7 @@ export const CHECK_QUESTIONS = {
   // fails onboarding when it finds none of these described.
   'onboarding-signals': {
     id: 'onboarding-signals',
-    version: 1,
+    version: 2,
     question: {
       type: 'noul',
       instructions:

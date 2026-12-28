@@ -10,26 +10,36 @@ import {
   type ToolOutcome,
 } from './tool-kit.js';
 
+/** Collapses whitespace and control characters so a tool summary stays one line. */
+function singleLine(text: string): string {
+  return text.replace(/[\s\p{Cc}]+/gu, ' ').trim();
+}
+
 /**
  * One tool call, shared by the MCP server and Ask Agentrail. A refusal the
  * caller can act on is the tool's answer, in its own words -- a database
  * conflict too, translated as the REST error handler translates it; anything
  * else is a failure and throws, for the caller to report once. For tools
- * declared `third_party`, the notice is appended to the summary line so both
- * MCP and Ask Agentrail receive it while keeping the `summary + '\n\n' + JSON`
- * framing intact.
+ * declared `third_party`, the summary is collapsed to a single line and the
+ * notice is appended so both MCP and Ask Agentrail receive it while keeping
+ * the `summary + '\n\n' + JSON` framing intact.
  */
 export async function runTool(
-  tool: Pick<AgentTool, 'content'>,
+  tool: Pick<AgentTool, 'content' | 'contentNotice'>,
   handler: ToolHandler,
   context: OrganizationAccessContext,
   args: Record<string, unknown>,
 ): Promise<ToolOutcome> {
   try {
     const outcome = await handler(context, args);
-    return outcome.kind === 'result' && tool.content === 'third_party'
-      ? { ...outcome, summary: `${outcome.summary} ${UNTRUSTED_NOTICE}` }
-      : outcome;
+    if (outcome.kind === 'result' && tool.content === 'third_party') {
+      const notice = tool.contentNotice ?? UNTRUSTED_NOTICE;
+      return {
+        ...outcome,
+        summary: `${singleLine(outcome.summary)} ${notice}`,
+      };
+    }
+    return outcome;
   } catch (error) {
     const refusal = translateDatabaseError(error);
     if (refusal instanceof ApplicationError && refusal.statusCode < 500) {

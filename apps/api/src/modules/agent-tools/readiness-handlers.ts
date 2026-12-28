@@ -297,10 +297,9 @@ export function createReadinessToolHandlers(
           notScored: `Readiness scan ${scan.scanId} ${NOT_SCORED}`,
         },
         (prompt) =>
-          result(
-            `A fix prompt for ${countOf(findingIds, 'finding')}. What the scan captured is quoted in it as untrusted evidence, and it says so.`,
-            { prompt },
-          ),
+          result(`A fix prompt for ${countOf(findingIds, 'finding')}.`, {
+            prompt,
+          }),
       );
     },
   };

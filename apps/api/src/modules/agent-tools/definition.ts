@@ -74,6 +74,12 @@ export interface AgentTool {
    */
   readonly content: ToolContent;
   /**
+   * Optional notice sentence for a `third_party` tool whose own output is
+   * meant to be followed while quoted third-party fields are data. Defaults
+   * to `UNTRUSTED_NOTICE`.
+   */
+  readonly contentNotice?: string;
+  /**
    * Whether Ask Agentrail may offer the tool. Setting it is a product
    * decision, like what agents may do at all.
    */

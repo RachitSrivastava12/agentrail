@@ -794,7 +794,7 @@ const definitions: AgentTool[] = [
       "Lists the workspace's topics, each with its ID, name and description.",
     annotations: READ_ONLY,
     role: 'member',
-    content: 'workspace',
+    content: 'third_party',
     chat: true,
     input: z.object({ workspaceId: workspaceField, ...pagingFields }).strict(),
     covers: ['listTopics'],
