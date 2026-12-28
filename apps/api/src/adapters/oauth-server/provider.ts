@@ -98,6 +98,15 @@ function resourceOf(value: unknown, fallback: string): string {
   return resource;
 }
 
+/** Where the browser goes back to, as the approval page shows it. */
+function returnAddressOf(redirectUri: string): string {
+  const { protocol, host } = new URL(redirectUri);
+  if (protocol === 'https:' || protocol === 'http:') return host;
+  // An app's own scheme opens the app, whatever host it writes after it, so
+  // the scheme is the part that says where the browser goes.
+  return host === '' ? protocol : `${protocol}//${host}`;
+}
+
 /** The library would fetch a client's metadata document unprotected. */
 export class FetchProtectionUnavailableError extends Error {
   override readonly name = 'FetchProtectionUnavailableError';
@@ -238,7 +247,7 @@ export function createConnectedAppAuthServer(
       deviceFlow: {
         enabled: true,
         userCodeInputSource: userCodeInputPage,
-        userCodeConfirmSource: userCodeConfirmPage,
+        userCodeConfirmSource: userCodeConfirmPage(config.cliClientId),
         successSource: successPage,
       },
       registration: {
@@ -464,7 +473,7 @@ export function createConnectedAppAuthServer(
         clientId,
         clientName: client?.clientName,
         returnHost:
-          redirectUri === undefined ? null : new URL(redirectUri).host,
+          redirectUri === undefined ? null : returnAddressOf(redirectUri),
         resource: resource === config.readOnlyResource ? 'read_only' : 'full',
         device,
         expiresAt: new Date(interaction.exp * 1_000),

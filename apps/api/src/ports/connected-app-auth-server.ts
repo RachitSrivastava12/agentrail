@@ -52,7 +52,10 @@ export interface PendingSignIn {
   readonly clientId: string;
   /** The name the app gave itself; undefined when it gave none. */
   readonly clientName: string | undefined;
-  /** The host the browser goes back to; null for a device sign-in. */
+  /**
+   * Where the browser goes back to: a host, or an app's own scheme with
+   * whatever follows it; never empty. Null for a device sign-in.
+   */
   readonly returnHost: string | null;
   readonly resource: 'full' | 'read_only';
   /** The code the person confirmed, shown on the approval page. */
