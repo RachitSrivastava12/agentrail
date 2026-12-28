@@ -1,4 +1,5 @@
 import {
+  linkInput,
   modelInput,
   type QuestionAnswer,
   type SiteEvidence,
@@ -12,6 +13,7 @@ import {
   type ReadinessSiteFacts,
 } from '@agentrail/contracts';
 
+import { xmlText } from '../../domain/xml-text.js';
 import { InvariantViolationError } from '../../errors/invariant-violation-error.js';
 import type { ClefDecider } from '../../ports/clef.js';
 import {
@@ -66,6 +68,11 @@ export interface ReadinessCheckAnswersService {
   ): Promise<ReadinessCheckAnswers>;
 }
 
+const LINK_ONLY_QUESTIONS: ReadonlySet<ReadinessCheckQuestion> = new Set([
+  'public-api-docs',
+  'developer-portal',
+]);
+
 /** Why nothing was asked, in words the check's sentence shows. */
 function notAsked(
   evidence: SiteEvidence,
@@ -99,12 +106,15 @@ export function createReadinessCheckAnswersService(deps: {
 
     ask(key, evidence, lastAttempt) {
       const question = CHECK_QUESTIONS[key];
+      const input = LINK_ONLY_QUESTIONS.has(key)
+        ? linkInput(evidence, xmlText)
+        : modelInput(evidence, xmlText);
       return askClosedQuestion(deps.decider, {
         model: deps.models[key],
         asked: `${question.id}@${String(question.version)}`,
         question: question.question,
         offered: question.answers,
-        state: checkQuestionState(evidence.site, modelInput(evidence)),
+        state: checkQuestionState(evidence.site, input),
         lastAttempt,
       });
     },

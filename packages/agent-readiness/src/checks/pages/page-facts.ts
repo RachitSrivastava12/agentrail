@@ -326,14 +326,16 @@ function readPage(html: string, base: string): PageFacts {
     }
     if (tag === 'a') {
       const href = attr(node, 'href');
-      if (href && !href.startsWith('javascript:') && URL.canParse(href, base))
+      if (href && !href.startsWith('javascript:') && URL.canParse(href, base)) {
+        const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();
         links.push({
           href: new URL(href, base).href,
           text:
-            textOf(node).replace(/\s+/g, ' ').trim() ||
-            attr(node, 'aria-label') ||
-            attr(node, 'title'),
+            oneLine(textOf(node)) ||
+            oneLine(attr(node, 'aria-label')) ||
+            oneLine(attr(node, 'title')),
         });
+      }
     }
     const main =
       shown && (attr(node, 'role') || LANDMARK_ROLES[tag]) === 'main';
