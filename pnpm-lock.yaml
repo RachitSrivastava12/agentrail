@@ -150,8 +150,8 @@ importers:
         specifier: 2.10.0
         version: 2.10.0(@opentelemetry/api@1.9.1)
       agentrail-browser:
-        specifier: 0.7.0
-        version: 0.7.0
+        specifier: 0.8.0
+        version: 0.8.0
       agentrail-core:
         specifier: 0.8.0
         version: 0.8.0
@@ -4539,8 +4539,8 @@ packages:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
     engines: {node: '>= 14'}
 
-  agentrail-browser@0.7.0:
-    resolution: {integrity: sha512-KRS65+L5VdAYCLFNzOMzaS+5l3MH0LuUmXHktslIPa5ddtodqm0D2TrguQr8OxZOAyjRBbf0BnAjKSnznyyVWA==}
+  agentrail-browser@0.8.0:
+    resolution: {integrity: sha512-W4UqzncbGoq9fd92CsqkgsA6JwzCCnJkv5WpwF/ywOdNmPcECGOMSKc7CAFM3HZ2QljlaZOlL13hYzKPIaMv4w==}
     engines: {node: '>=22'}
 
   agentrail-cli-sdk@0.4.0:
@@ -4549,10 +4549,6 @@ packages:
 
   agentrail-core@0.4.0:
     resolution: {integrity: sha512-cf5zNK5iyKNwYPrAZC6TDw0306G+/P5zvEnfvwhERk4wwdpqwR4G2g9TDmc3q+4sBx7r7X0lhz3zRjruUpYDIg==}
-    engines: {node: '>=22'}
-
-  agentrail-core@0.7.0:
-    resolution: {integrity: sha512-tjvIP8IyJ4kMHhVr/nVOr2LKhp+ob1Sv4WTKQcLDoe0gQCWgO3hBWPVEeTXV9J9CUDgfm3L9a/CnO3JSQjn7TQ==}
     engines: {node: '>=22'}
 
   agentrail-core@0.8.0:
@@ -12376,17 +12372,15 @@ snapshots:
 
   agent-base@7.1.4: {}
 
-  agentrail-browser@0.7.0:
+  agentrail-browser@0.8.0:
     dependencies:
-      agentrail-core: 0.7.0
+      agentrail-core: 0.8.0
 
   agentrail-cli-sdk@0.4.0:
     dependencies:
       agentrail-core: 0.4.0
 
   agentrail-core@0.4.0: {}
-
-  agentrail-core@0.7.0: {}
 
   agentrail-core@0.8.0: {}
 
