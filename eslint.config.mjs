@@ -536,14 +536,15 @@ export default tseslint.config(
     },
   },
   {
-    // agentrail-core is declared in both apps. Its ESM-only exports hide
-    // the manifest and entry point from Nx's CommonJS resolver.
+    // The API declares both. Their ESM-only exports hide the manifest and
+    // entry point from Nx's CommonJS resolver, which then finds neither once
+    // two versions of one are installed. pnpm links what is declared alone.
     basePath: import.meta.dirname,
     files: ['apps/api/**/*.ts'],
     rules: {
       '@nx/enforce-module-boundaries': [
         'error',
-        { ...moduleBoundaryOptions, allow: ['^agentrail-core$'] },
+        { ...moduleBoundaryOptions, allow: ['^agentrail-(core|browser)$'] },
       ],
     },
   },
