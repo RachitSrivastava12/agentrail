@@ -70,6 +70,7 @@ function linked(
   return {
     kind: 'linked',
     runId,
+    calls: 1,
     events: 1,
     newEvents: 1,
     journeys: 1,
@@ -429,6 +430,12 @@ describe('the linking job, through Inngest', () => {
       maxWorkMs: 300_000,
       elapsedMs: 10,
       saved: { kind: 'proofs-only', callId: SCOPE.workspaceId },
+    },
+    {
+      maxSteps: 1,
+      maxWorkMs: 300_000,
+      elapsedMs: 10,
+      saved: { kind: 'proofs-only', callId: SCOPE.workspaceId, maxCalls: 2 },
     },
     {
       maxSteps: 1,

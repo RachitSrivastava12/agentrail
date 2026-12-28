@@ -12,6 +12,7 @@ import {
   JourneyLinkRefusedError,
   JourneyLinkingWindowLimitError,
   createJourneyLinkingService,
+  type LinkAttempt,
 } from '../../src/modules/journey-linking/service.js';
 import type { LinkingEngine } from '../../src/ports/linking-engine.js';
 import {
@@ -122,18 +123,22 @@ async function workspace(
     reportFailure: throwError,
     now: () => clock.now,
   });
-  const linking = createJourneyLinkingService({
-    reportFailure: options?.reportFailure ?? throwError,
-    database: runtime.db,
-    engine: options?.engine ?? createJourneyLinkingEngine(),
-    ...(options?.maxCallsPerRun === undefined
+  const linkingWith = (limits: { readonly eventsPerRun?: number }) =>
+    createJourneyLinkingService({
+      reportFailure: options?.reportFailure ?? throwError,
+      database: runtime.db,
+      engine: options?.engine ?? createJourneyLinkingEngine(),
+      ...(options?.maxCallsPerRun === undefined
+        ? {}
+        : { maxCallsPerRun: options.maxCallsPerRun }),
+      ...limits,
+      now: () => clock.now,
+    });
+  const linking = linkingWith(
+    options?.eventsPerRun === undefined
       ? {}
-      : { maxCallsPerRun: options.maxCallsPerRun }),
-    ...(options?.eventsPerRun === undefined
-      ? {}
-      : { eventsPerRun: options.eventsPerRun }),
-    now: () => clock.now,
-  });
+      : { eventsPerRun: options.eventsPerRun },
+  );
   const sendCalls = async (
     prefix: string,
     count: number,
@@ -161,7 +166,57 @@ async function workspace(
       );
     }
   };
-  return { scope, userId, sendCalls, linking };
+  return { scope, userId, sendCalls, linking, linkingWith };
+}
+
+/**
+ * The open linker, reopening every journey within a second of a new event, as
+ * an engine that joins by time does, with the layer and events of each link.
+ */
+function reachingEngine(options?: {
+  readonly refuses?: (eventIds: readonly string[]) => boolean;
+}) {
+  const base = createJourneyLinkingEngine();
+  const links: { layer: string; events: number }[] = [];
+  const engine: LinkingEngine = {
+    ...base,
+    reach: () => ({
+      journeys: (events) =>
+        events
+          .map((event) => ({
+            fromMs: event.start - SECOND,
+            toMs: (event.end ?? event.start) + SECOND,
+          }))
+          .sort((a, b) => a.fromMs - b.fromMs),
+      witnesses: () => [],
+    }),
+    link: (input) => {
+      links.push({ layer: input.layer, events: input.events.length });
+      return options?.refuses?.(input.events.map((event) => event.id)) === true
+        ? Promise.resolve({
+            kind: 'refused',
+            refusal: 'duplicate-span',
+            detail: 'refused by the test',
+          })
+        : base.link(input);
+    },
+  };
+  return { engine, links };
+}
+
+/** Which journey each event is in. */
+async function journeyOfEvents(
+  runtime: DatabaseRuntime,
+  scope: { readonly orgId: string; readonly workspaceId: string },
+) {
+  const rows = await runtime.db
+    .selectFrom('linked_journey_members')
+    .select(['event_id', 'journey_id'])
+    .where('org_id', '=', scope.orgId)
+    .where('workspace_id', '=', scope.workspaceId)
+    .orderBy('event_id')
+    .execute();
+  return Object.fromEntries(rows.map((row) => [row.event_id, row.journey_id]));
 }
 
 async function seedLimit(
@@ -464,9 +519,8 @@ describe('remembering a workspace’s linking window size after a refusal', () =
     });
   });
 
-  // Fails if someone leaves a floor-sized (16) row behind after a `proofs-only`
-  // or `skip` run resolves a single bad call, or deletes a saved size above 16
-  // when a read-budget `fittingStretch` ends in `proofs-only`.
+  // Fails if someone leaves a floor-sized (16) row behind once the linker has
+  // refused a single bad call by itself, however that call then ends.
   it.each(['proofs-only', 'skip'] as const)(
     'clears a floor-sized row when a single bad call ends as %s',
     async (ending) => {
@@ -511,14 +565,16 @@ describe('remembering a workspace’s linking window size after a refusal', () =
           expect(outcome.kind).toBe('fall-back');
           if (outcome.kind !== 'fall-back')
             throw new Error('expected fall-back');
-          if (outcome.next.kind === 'whole') attempt = outcome.next;
-          else {
+          if (outcome.next.kind === 'whole') {
+            attempt = outcome.next;
+            expect((await windowLimitOf(runtime, scope))?.max_calls).toBe(16);
+          } else {
             singleCallAttempt = outcome.next;
             break;
           }
         }
         expect(singleCallAttempt?.kind).toBe(ending);
-        expect((await windowLimitOf(runtime, scope))?.max_calls).toBe(16);
+        expect(await windowLimitOf(runtime, scope)).toBeNull();
 
         const resolved = await linking.link(scope, singleCallAttempt);
         expect(resolved.kind).toBe(
@@ -538,45 +594,201 @@ describe('remembering a workspace’s linking window size after a refusal', () =
     },
   );
 
-  // Fails if `proofs-only` deletes a saved window size above the floor (16)
-  // that the read-budget fallback had nothing to do with.
-  it('preserves a saved size above 16 when a call ends proofs-only by read budget', async () => {
+  // Fails if a call the run's own counts refused, with no attempt between the
+  // normal size and one call, leaves nothing for the next run to start from,
+  // or if the proofs-only run after it clears what it left: each run of a
+  // burst would halve down from the normal size again.
+  it('starts later runs from the floor when one call by itself is past what a run holds', async () => {
     await withApiDatabaseTestFixture(async ({ runtime }) => {
       const clock = { now: NOW };
-      const { scope, sendCalls, linking } = await workspace(
+      const { engine } = reachingEngine();
+      const { scope, sendCalls, linking, linkingWith } = await workspace(
         runtime,
-        'budget-po',
+        'crowd-floor',
         clock,
-        { maxCallsPerRun: 64, eventsPerRun: 2 },
+        { engine, maxCallsPerRun: 64 },
       );
-      // Link a 2-event journey first, then seed a saved cap of 32 (> 16).
-      await sendCalls('bpo-a', 2, NOW.getTime() - 5 * MINUTE, 'shared-bpo');
-      expect(await linking.link(scope)).toMatchObject({
-        kind: 'linked',
-        journeys: 1,
-      });
-      const holdUntil = new Date(NOW.getTime() + 10 * MINUTE);
-      await seedLimit(runtime, scope, 32, holdUntil);
+      await sendCalls('old', 6, NOW.getTime(), 'crowd');
+      expect(await linking.link(scope)).toMatchObject({ kind: 'linked' });
 
-      // Next call reopens the 2-event journey -> 1 + 2 > eventsPerRun (2), so
-      // fittingStretch halves to 1 call without a worker refusal and returns
-      // proofs-only, which then stores standalone.
-      await sendCalls('bpo-b', 1, NOW.getTime() - 4 * MINUTE, 'shared-bpo');
-      const fallback = await linking.link(scope);
-      expect(fallback).toMatchObject({
+      // The new call reopens the six steps beside it: 7 events, past 5.
+      await sendCalls('new', 1, NOW.getTime() + 100);
+      const small = linkingWith({ eventsPerRun: 5 });
+      const refused = await small.link(scope);
+      expect(refused).toMatchObject({
         kind: 'fall-back',
+        maxCalls: 64,
         refusal: 'too-large',
         next: { kind: 'proofs-only' },
       });
-      if (fallback.kind !== 'fall-back') throw new Error('expected fall-back');
-      expect(await linking.link(scope, fallback.next)).toMatchObject({
+      expect((await windowLimitOf(runtime, scope))?.max_calls).toBe(16);
+
+      if (refused.kind !== 'fall-back') throw new Error('expected fall-back');
+      expect(await small.link(scope, refused.next)).toMatchObject({
         kind: 'linked',
         newEvents: 1,
       });
-      expect(await windowLimitOf(runtime, scope)).toEqual({
-        max_calls: 32,
-        hold_until: holdUntil,
+      expect((await windowLimitOf(runtime, scope))?.max_calls).toBe(16);
+
+      await sendCalls('later', 1, NOW.getTime() + MINUTE);
+      expect(await small.link(scope)).toMatchObject({
+        kind: 'linked',
+        maxCalls: 16,
       });
+    });
+  });
+
+  // Fails if someone links a crowd's calls a run each again, takes into their
+  // run, which leaves the inferred layer out, a call that would fit a whole
+  // one, or goes on past that call to the next that would not.
+  it('links the calls of a crowd in one run, and leaves the first that fits to a whole run', async () => {
+    await withApiDatabaseTestFixture(async ({ runtime }) => {
+      const clock = { now: NOW };
+      const { engine, links } = reachingEngine();
+      const crowd = await workspace(runtime, 'crowd-run', clock, {
+        engine,
+        maxCallsPerRun: 64,
+      });
+      const at = NOW.getTime();
+      await crowd.sendCalls('x', 3, at, 'x');
+      await crowd.sendCalls('y', 3, at, 'y');
+      expect(await crowd.linking.link(crowd.scope)).toMatchObject({
+        kind: 'linked',
+        journeys: 2,
+      });
+      // A millisecond apart, so they are pending in this order.
+      for (const [id, start, session] of [
+        ['own', at + 100, 'own'],
+        ['joins-x', at + 200, 'x'],
+        ['last', at + 300, 'last'],
+        ['apart', at + MINUTE, 'apart'],
+        ['behind', at + 400, 'behind'],
+      ] as const) {
+        clock.now = new Date(clock.now.getTime() + 1);
+        await crowd.sendCalls(id, 1, start, session);
+      }
+
+      links.length = 0;
+      // Beside the crowd's 6 steps, a call by itself is 7 events.
+      const small = crowd.linkingWith({ eventsPerRun: 6 });
+      const refused = await small.link(crowd.scope);
+      if (refused.kind !== 'fall-back') throw new Error('expected fall-back');
+      expect(refused.next.kind).toBe('proofs-only');
+      expect(await small.link(crowd.scope, refused.next)).toMatchObject({
+        kind: 'linked',
+        calls: 3,
+        newEvents: 3,
+        hasMoreCalls: true,
+      });
+      expect(await small.link(crowd.scope)).toMatchObject({
+        kind: 'linked',
+        calls: 1,
+        newEvents: 1,
+        hasMoreCalls: true,
+      });
+      // The three and the journey one of them shares a session with, then
+      // the call that fits, alone and with every layer.
+      expect(links).toEqual([
+        { layer: 'proofs', events: 6 },
+        { layer: 'inference', events: 1 },
+      ]);
+      const journeys = await journeyOfEvents(runtime, crowd.scope);
+      expect(journeys['joins-x-0']).toBe(journeys['x-0']);
+      expect(journeys).not.toHaveProperty('behind-0');
+    });
+  });
+
+  // Fails if someone gives several calls the rule for one: a call the
+  // journeys it shares a key with are too long for links on its own, so
+  // calls whose journeys fit one at a time would lose the join.
+  it("reads fewer of a crowd's calls again when the journeys they share keys with pass a run together", async () => {
+    await withApiDatabaseTestFixture(async ({ runtime }) => {
+      const clock = { now: NOW };
+      const { engine } = reachingEngine();
+      const crowd = await workspace(runtime, 'crowd-keys', clock, {
+        engine,
+        maxCallsPerRun: 64,
+      });
+      const at = NOW.getTime();
+      await crowd.sendCalls('x', 5, at, 'x');
+      await crowd.sendCalls('y', 5, at, 'y');
+      expect((await crowd.linking.link(crowd.scope)).kind).toBe('linked');
+      for (const session of ['x', 'y']) {
+        clock.now = new Date(clock.now.getTime() + 1);
+        await crowd.sendCalls(`joins-${session}`, 1, at + 200, session);
+      }
+
+      // Together they hold 12 events; each with its own journey, 6.
+      const small = crowd.linkingWith({ eventsPerRun: 7 });
+      for (const joined of ['x', 'y']) {
+        const refused = await small.link(crowd.scope);
+        if (refused.kind !== 'fall-back') throw new Error('expected fall-back');
+        expect(await small.link(crowd.scope, refused.next)).toMatchObject({
+          kind: 'linked',
+          calls: 1,
+          events: 6,
+        });
+        const journeys = await journeyOfEvents(runtime, crowd.scope);
+        expect(journeys[`joins-${joined}-0`]).toBe(journeys[`${joined}-0`]);
+      }
+      expect((await small.link(crowd.scope)).kind).toBe('up-to-date');
+    });
+  });
+
+  // Fails if a run of several calls the linker refuses skips the first of
+  // them for another's fault, is asked for again as it was, or goes back to
+  // a whole link, which the crowd refuses each time.
+  it('finds the one call the linker refuses among a crowd, skips it alone and links the rest', async () => {
+    await withApiDatabaseTestFixture(async ({ runtime }) => {
+      const clock = { now: NOW };
+      const reported: Error[] = [];
+      const { engine } = reachingEngine({
+        refuses: (eventIds) => eventIds.includes('bad-0'),
+      });
+      const crowd = await workspace(runtime, 'crowd-bad', clock, {
+        engine,
+        maxCallsPerRun: 64,
+        reportFailure: (error) => {
+          reported.push(error);
+        },
+      });
+      const at = NOW.getTime();
+      await crowd.sendCalls('x', 6, at, 'x');
+      expect((await crowd.linking.link(crowd.scope)).kind).toBe('linked');
+      for (const id of ['good', 'bad', 'better']) {
+        clock.now = new Date(clock.now.getTime() + 1);
+        await crowd.sendCalls(id, 1, at + 200);
+      }
+
+      const small = crowd.linkingWith({ eventsPerRun: 6 });
+      const attempts: (LinkAttempt | undefined)[] = [];
+      let attempt: LinkAttempt | undefined;
+      for (;;) {
+        attempts.push(attempt);
+        const outcome = await small.link(crowd.scope, attempt);
+        if (outcome.kind === 'up-to-date') break;
+        attempt = outcome.kind === 'fall-back' ? outcome.next : undefined;
+      }
+
+      expect(
+        attempts.map((tried) =>
+          tried?.kind === 'proofs-only'
+            ? `proofs:${String(tried.maxCalls ?? 'all')}`
+            : tried?.kind,
+        ),
+      ).toEqual([
+        // good, bad and better; good and bad; good.
+        ...[undefined, 'proofs:all', 'proofs:2', 'proofs:1'],
+        // bad and better; bad; and bad is skipped.
+        ...[undefined, 'proofs:all', 'proofs:1', 'skip'],
+        // better.
+        ...[undefined, 'proofs:all', undefined],
+      ]);
+      const journeys = await journeyOfEvents(runtime, crowd.scope);
+      expect(journeys).toHaveProperty('good-0');
+      expect(journeys).toHaveProperty('better-0');
+      expect(journeys).not.toHaveProperty('bad-0');
+      expect(reported).toEqual([expect.any(JourneyLinkRefusedError)]);
     });
   });
 

@@ -603,20 +603,17 @@ describe("a crawler's request, once its edge step is dropped", () => {
 
   // Fails if a call that brought nothing but a crawler's request is refused
   // by a run on proofs alone as one that brought only frames, and so skipped
-  // and reported as lost; or if its run, which settles the one call a refusal
-  // came down to, leaves the smallest size behind.
+  // and reported as lost.
   it("links a call of nothing but a crawler's request on proofs alone", async () => {
     await withCore(async (core) => {
       const workspace = await workspaceIn(core, 'clickhouse');
       const visit = appStep('visit', crawled, CRAWLER);
       await workspace.sendOtlp([visit], [spanOf(visit)]);
-      await workspace.rememberSize(16);
       const [callId] = (await workspace.pending()).calls;
       expect(
         await workspace.link({ kind: 'proofs-only', callId: callId! }),
       ).toMatchObject({ kind: 'linked', newEvents: 0 });
       expect(await workspace.pending()).toEqual({ calls: [], traces: [] });
-      expect(await workspace.rememberedSize()).toBe(null);
     });
   });
 

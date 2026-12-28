@@ -264,8 +264,8 @@ export async function raiseWindowLimit(
 
 /**
  * Removes a workspace's remembered whole-window call cap only while the row
- * still holds `expectedMaxCalls` (either reaching the normal cap or clearing a
- * floor-sized row after a `proofs-only` or `skip` run).
+ * still holds `expectedMaxCalls` (either reaching the normal cap or clearing
+ * the floor-sized row a call the linker refused by itself left behind).
  */
 export async function deleteWindowLimit(
   executor: DatabaseExecutor,
@@ -639,6 +639,29 @@ export function findOpenJourneyIdsByKeyPage(
 }
 
 /**
+ * Of these open journeys, those holding one of these join keys, by its
+ * SHA-256, a row a key. The journeys are ones a run has just read as open.
+ */
+export function findJourneysHoldingKeys(
+  executor: DatabaseExecutor,
+  input: WorkspaceScope & {
+    readonly journeyIds: readonly string[];
+    readonly keySha256s: readonly string[];
+  },
+) {
+  return readInChunks(input.journeyIds, IDS_PER_READ, (journeyIds) =>
+    executor
+      .selectFrom('linked_journey_keys')
+      .select(['key_sha256', 'journey_id'])
+      .where('org_id', '=', input.orgId)
+      .where('workspace_id', '=', input.workspaceId)
+      .where('journey_id', '=', sql<string>`any(${journeyIds}::text[])`)
+      .where('key_sha256', '=', sql<string>`any(${input.keySha256s}::text[])`)
+      .execute(),
+  );
+}
+
+/**
  * Open journeys (received at or after the cutoff) whose span on the sources'
  * clocks overlaps one of these ranges, a page at a time: those a new event
  * can reach through the inferred layer. The ranges come disjoint and in
@@ -646,7 +669,7 @@ export function findOpenJourneyIdsByKeyPage(
  * `linked_journeys_end_idx`, and each is compared as `double precision`, the
  * columns' own type, since a source's clock keeps fractions of a millisecond.
  */
-export function findOpenJourneyIdsNearPage(
+function openJourneysNear(
   executor: DatabaseExecutor,
   input: WorkspaceScope & {
     readonly settledBefore: Date;
@@ -659,7 +682,6 @@ export function findOpenJourneyIdsNearPage(
   const toMs = input.ranges.map((range) => range.toMs);
   let query = executor
     .selectFrom('linked_journeys')
-    .select('id')
     .where('org_id', '=', input.orgId)
     .where('workspace_id', '=', input.workspaceId)
     .where('last_received_at', '>=', input.settledBefore)
@@ -673,7 +695,36 @@ export function findOpenJourneyIdsNearPage(
       )`,
     );
   if (input.after !== null) query = query.where('id', '>', input.after);
-  return query.orderBy('id').limit(input.limit).execute();
+  return query.orderBy('id').limit(input.limit);
+}
+
+/** The ids of the open journeys near these ranges (`openJourneysNear`). */
+export function findOpenJourneyIdsNearPage(
+  ...args: Parameters<typeof openJourneysNear>
+) {
+  return openJourneysNear(...args)
+    .select('id')
+    .execute();
+}
+
+/**
+ * The open journeys near these ranges (`openJourneysNear`), with where each
+ * lies and how many events its row counts, so a run can say what each of
+ * several calls would reopen without a read a call.
+ */
+export function findOpenJourneysNearPage(
+  ...args: Parameters<typeof openJourneysNear>
+) {
+  return openJourneysNear(...args)
+    .select([
+      'id',
+      'start_ms',
+      'end_ms',
+      'last_received_at',
+      'events',
+      'proven',
+    ])
+    .execute();
 }
 
 /**
