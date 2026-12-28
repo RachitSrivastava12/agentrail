@@ -32,6 +32,7 @@ import {
   userCodeInputPage,
 } from './pages.js';
 import { createFetchBudget } from './fetch-budget.js';
+import { createKeySetFetch } from './key-set-fetch.js';
 import { sha256, storageAdapter } from './storage.js';
 
 /**
@@ -165,8 +166,9 @@ export function createConnectedAppAuthServer(
       // other host is refused.
       application_type: 'native',
     },
-    // A self-registered client may use the browser sign-in and refresh only;
-    // the organization switch is the CLI's alone, whoever describes it.
+    // A self-registered client may use the browser sign-in and refresh only,
+    // and sends any keys it signs with in its registration; the organization
+    // switch is the CLI's alone, whoever describes it.
     extraClientMetadata: {
       properties: ['agentrail_grant_policy'],
       validator(ctx, key, value, metadata) {
@@ -181,6 +183,17 @@ export function createConnectedAppAuthServer(
         if (grants.includes(TOKEN_EXCHANGE_GRANT)) {
           throw new errors.InvalidClientMetadata(
             'the token exchange grant is not available to this client',
+          );
+        }
+        // Nothing ties an address a registration names to whoever sent it. A
+        // metadata document's is checked in `allowClient`.
+        if (
+          metadata.token_endpoint_auth_method === 'private_key_jwt' &&
+          metadata.jwks_uri !== undefined &&
+          URL.parse(metadata.client_id)?.protocol !== 'https:'
+        ) {
+          throw new errors.InvalidClientMetadata(
+            'a registered client may not name a jwks_uri; send its keys as jwks',
           );
         }
         const registering = ctx?.oidc.route === 'registration';
@@ -216,6 +229,10 @@ export function createConnectedAppAuthServer(
     routes: { ...SIGN_IN_ROUTES },
     scopes: [MCP_SCOPE, 'offline_access'],
     pkce: { required: () => true },
+    fetch: createKeySetFetch({ now: () => config.now().getTime() }),
+    // A sector address is for pairwise subjects, which this server never
+    // issues, so none is fetched.
+    sectorIdentifierUriValidate: () => false,
     features: {
       devInteractions: { enabled: false },
       deviceFlow: {
@@ -242,6 +259,13 @@ export function createConnectedAppAuthServer(
             fetchBudget.allow(url.host)
           );
         },
+        // An app that signs its token requests publishes its keys beside its
+        // document. Checked here, once the library has settled how the client
+        // authenticates: the metadata validator runs before that.
+        allowClient: (_ctx, client) =>
+          client.clientAuthMethod !== 'private_key_jwt' ||
+          client.jwksUri === undefined ||
+          URL.parse(client.jwksUri)?.origin === new URL(client.clientId).origin,
       },
       resourceIndicators: {
         enabled: true,
