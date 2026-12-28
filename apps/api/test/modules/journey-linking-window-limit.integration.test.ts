@@ -659,8 +659,8 @@ describe('remembering a workspace’s linking window size after a refusal', () =
       // A millisecond apart, so they are pending in this order.
       for (const [id, start, session] of [
         ['own', at + 100, 'own'],
-        ['joins-x', at + 200, 'x'],
-        ['last', at + 300, 'last'],
+        ['next', at + 200, 'next'],
+        ['joins-x', at + 300, 'x'],
         ['apart', at + MINUTE, 'apart'],
         ['behind', at + 400, 'behind'],
       ] as const) {
@@ -698,6 +698,41 @@ describe('remembering a workspace’s linking window size after a refusal', () =
     });
   });
 
+  // Fails if someone takes the calls to link by proofs from whatever is
+  // pending first: one committed since, with an earlier receive time, was
+  // never refused, and would lose the inferred layer or be skipped for it.
+  it('links the call it was asked for alone when an earlier one was committed since', async () => {
+    await withApiDatabaseTestFixture(async ({ runtime }) => {
+      const clock = { now: NOW };
+      const { engine } = reachingEngine();
+      const crowd = await workspace(runtime, 'crowd-late', clock, {
+        engine,
+        maxCallsPerRun: 64,
+      });
+      const at = NOW.getTime();
+      await crowd.sendCalls('x', 6, at, 'x');
+      expect((await crowd.linking.link(crowd.scope)).kind).toBe('linked');
+      for (const id of ['asked', 'behind']) {
+        clock.now = new Date(clock.now.getTime() + 2);
+        await crowd.sendCalls(id, 1, at + 200);
+      }
+      const small = crowd.linkingWith({ eventsPerRun: 6 });
+      const refused = await small.link(crowd.scope);
+      if (refused.kind !== 'fall-back') throw new Error('expected fall-back');
+
+      clock.now = new Date(at + 1);
+      await crowd.sendCalls('late', 1, at + MINUTE);
+      clock.now = new Date(at + SECOND);
+      expect(await small.link(crowd.scope, refused.next)).toMatchObject({
+        kind: 'linked',
+        calls: 1,
+      });
+      const journeys = await journeyOfEvents(runtime, crowd.scope);
+      expect(journeys).toHaveProperty('asked-0');
+      expect(journeys).not.toHaveProperty('late-0');
+    });
+  });
+
   // Fails if someone gives several calls the rule for one: a call the
   // journeys it shares a key with are too long for links on its own, so
   // calls whose journeys fit one at a time would lose the join.
@@ -712,6 +747,7 @@ describe('remembering a workspace’s linking window size after a refusal', () =
       const at = NOW.getTime();
       await crowd.sendCalls('x', 5, at, 'x');
       await crowd.sendCalls('y', 5, at, 'y');
+      await crowd.sendCalls('beside', 8, at, 'beside');
       expect((await crowd.linking.link(crowd.scope)).kind).toBe('linked');
       for (const session of ['x', 'y']) {
         clock.now = new Date(clock.now.getTime() + 1);

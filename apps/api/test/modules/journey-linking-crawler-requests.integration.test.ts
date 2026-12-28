@@ -20,6 +20,7 @@ import {
   withDatabaseHooks,
   type DatabaseHooks,
 } from '../../src/ports/database-hooks.js';
+import type { LinkingEngine } from '../../src/ports/linking-engine.js';
 import type { RawEventStore } from '../../src/ports/raw-event-store.js';
 import type { RawPipelineMode } from '../../src/ports/raw-pipeline.js';
 import {
@@ -270,12 +271,14 @@ async function workspaceIn(
         readonly crawlerTraces?: RawEventStore['crawlerTraces'];
         readonly telemetrySpansPerRun?: number;
         readonly maxCallsPerRun?: number;
+        readonly eventsPerRun?: number;
+        readonly engine?: LinkingEngine;
       } = {},
     ) {
       return createJourneyLinkingService({
+        engine: createJourneyLinkingEngine(),
         ...options,
         database: withDatabaseHooks(core, { storage } as DatabaseHooks).db,
-        engine: createJourneyLinkingEngine(),
         rawReader: rawReaderOf(options.crawlerTraces ?? crawlerTraces),
         reportFailure,
         now: () => NOW,
@@ -614,6 +617,68 @@ describe("a crawler's request, once its edge step is dropped", () => {
         await workspace.link({ kind: 'proofs-only', callId: callId! }),
       ).toMatchObject({ kind: 'linked', newEvents: 0 });
       expect(await workspace.pending()).toEqual({ calls: [], traces: [] });
+    });
+  });
+
+  // Fails if someone counts a crawler's step for its call, among the crowd it
+  // lies in, because a later call decides that request: alone, the step is
+  // dropped with the visit, and the rest of its call fits a whole link. Fails
+  // too if someone stops linking calls together wherever crawlers are dropped.
+  it("does not count a crawler's step that only a later call would keep", async () => {
+    await withCore(async (core) => {
+      const near: LinkingEngine = {
+        ...createJourneyLinkingEngine(),
+        reach: () => ({
+          journeys: (events) =>
+            events
+              .map(({ start }) => ({
+                fromMs: start - 1_000,
+                toMs: start + 1_000,
+              }))
+              .sort((a, b) => a.fromMs - b.fromMs),
+          witnesses: () => [],
+        }),
+      };
+      const visitor = (id: string, extra: Partial<IngestEvent> = {}) =>
+        appStep(id, '0'.repeat(32), 'curl/8.7.1', {
+          surface: 'edge',
+          span: null,
+          ...extra,
+        });
+      const helper = appStep('helper', signingUp, 'node');
+      const signUp = appStep('sign-up', signingUp, 'node', {
+        surface: 'auth',
+        principal: user,
+      });
+      const quiet = visitor('quiet', {
+        start: NOW.getTime() - 30_000,
+        end: NOW.getTime() - 29_980,
+      });
+      const callsInOneRun = async (
+        name: string,
+        behind: readonly (readonly IngestEvent[])[],
+      ) => {
+        const workspace = await workspaceIn(core, 'clickhouse', name);
+        await workspace.send(
+          Array.from({ length: 6 }, (_, at) => visitor(`crowd-${String(at)}`)),
+        );
+        expect((await workspace.link()).kind).toBe('linked');
+        for (const [at, events] of [[visitor('first')], ...behind].entries())
+          await workspace.send(events, new Date(NOW.getTime() + at + 1));
+        const options = { engine: near, eventsPerRun: 6 };
+        const refused = await workspace.link(undefined, options);
+        if (refused.kind !== 'fall-back') throw new Error('expected fall-back');
+        const linked = await workspace.link(refused.next, options);
+        if (linked.kind !== 'linked') throw new Error('expected linked');
+        return linked.calls;
+      };
+
+      expect(
+        await callsInOneRun('decided-later', [[helper, quiet], [signUp]]),
+      ).toBe(1);
+      expect(
+        await callsInOneRun('in-the-crowd', [[helper, visitor('second')]]),
+      ).toBe(2);
     });
   });
 

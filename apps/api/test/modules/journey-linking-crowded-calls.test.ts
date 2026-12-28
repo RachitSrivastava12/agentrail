@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   crowdedCalls,
-  mayComeApart,
   type CallToCount,
   type JourneyNearby,
 } from '../../src/modules/journey-linking/crowded-calls.js';
@@ -20,33 +19,39 @@ function call(atMs: number, overrides: Partial<CallToCount> = {}): CallToCount {
   };
 }
 
-/** A journey of proven steps from 0 to `endMs`, last received as it ended. */
-function journey(
-  id: string,
-  events: number,
-  endMs: number,
-  overrides: Partial<JourneyNearby> = {},
-): JourneyNearby {
+/** A journey from 0 to `endMs`, last received as it ended. */
+function journey(id: string, events: number, endMs: number): JourneyNearby {
   return {
     id,
     events,
-    proven: events,
     start_ms: 0,
     end_ms: endMs,
     last_received_at: new Date(endMs),
-    ...overrides,
   };
+}
+
+/** An open journey holding these keys, last received at that time. */
+function holder(id: string, keys: readonly string[], receivedAtMs: number) {
+  return { id, keys, last_received_at: new Date(receivedAtMs) };
 }
 
 function crowded(
   calls: readonly CallToCount[],
   nearby: readonly JourneyNearby[],
-  holdersOf: Parameters<typeof crowdedCalls>[0]['holdersOf'] = new Map(),
+  holders: readonly ReturnType<typeof holder>[] = [],
 ) {
+  const rows = holders.flatMap(({ id, keys, last_received_at }) =>
+    keys.map((key_sha256) => ({
+      journey_id: id,
+      key_sha256,
+      last_received_at,
+    })),
+  );
   return crowdedCalls({
     calls,
     nearby,
-    holdersOf,
+    holdersOf: Map.groupBy(rows, (row) => row.key_sha256),
+    keysOf: Map.groupBy(rows, (row) => row.journey_id),
     windowMs: 30 * MINUTE,
     eventsPerRun: 10,
   });
@@ -72,26 +77,55 @@ describe('which calls one proofs-only run may link', () => {
   // call may fit.
   it('leaves out a journey that had settled when a later call was received', () => {
     const settled = journey('a', 10, MINUTE);
-    const at = (receivedAtMs: number) => call(MINUTE, { receivedAtMs });
-    expect(crowded([at(MINUTE), at(31 * MINUTE)], [settled])).toBe(2);
-    expect(crowded([at(MINUTE), at(31 * MINUTE + 1)], [settled])).toBe(1);
+    const at = (minutes: number, more = 0) =>
+      call(MINUTE, { receivedAtMs: minutes * MINUTE + more });
+    expect(crowded([at(10), at(31)], [settled])).toBe(2);
+    expect(crowded([at(10), at(31, 1)], [settled])).toBe(1);
   });
 
-  // Fails if someone counts a journey an earlier call of the run rebuilds by
-  // proofs though part of it is there by inference: it can come apart, and a
-  // call that then fits would lose the inferred layer.
+  // Fails if someone counts a journey that an earlier call of the run joins,
+  // the first call or a later one: its proofs can take the journey apart, and
+  // a call that then fits would lose the inferred layer.
   it('does not count on a journey an earlier call may take apart', () => {
-    const guessed = journey('a', 10, 10_000, { proven: 7 });
-    expect(mayComeApart(guessed)).toBe(true);
-    expect(mayComeApart(journey('b', 10, 10_000))).toBe(false);
+    const near = [journey('a', 10, 10_000)];
+    const keyed = call(2_000, { keySha256s: ['k'] });
+    const plain = [call(3_000), call(4_000)] as const;
+    const beside = [holder('a', ['k'], 10_000)];
+    expect(crowded([keyed, ...plain], near, beside)).toBe(1);
+    expect(crowded([plain[0], keyed, plain[1]], near, beside)).toBe(2);
+    const elsewhere = [holder('far', ['k'], 10_000)];
+    expect(crowded([plain[0], keyed, plain[1]], near, elsewhere)).toBe(3);
+  });
+
+  // Fails if someone links together two calls that share a key, or whose
+  // journeys share one neither call holds: the proofs then weigh every step
+  // holding that key at once, where a run a call would weigh some.
+  it('ends before a call that shares a key with an earlier one, or whose journeys do', () => {
+    const near = [journey('crowd', 10, 10_000)];
+    const keyed = (key: string) => call(2_000, { keySha256s: [key] });
+    const other = call(1_000, { keySha256s: ['other'] });
+    expect(crowded([other, keyed('a'), keyed('b')], near)).toBe(3);
+    expect(crowded([other, keyed('a'), keyed('a')], near)).toBe(2);
+    expect(
+      crowded([other, keyed('a'), keyed('b')], near, [
+        holder('one', ['a', 'both'], 10_000),
+        holder('two', ['b', 'both'], 10_000),
+      ]),
+    ).toBe(2);
+  });
+
+  // Fails if someone lets a run reopen, for a later call, a journey that had
+  // settled for it but not for the first: proofs alone would drop the steps
+  // it holds by inference.
+  it('ends before a call that joins a journey settled for it alone', () => {
+    const near = [journey('crowd', 10, 10 * MINUTE)];
     const calls = [
-      call(1_000, { keySha256s: ['other'] }),
-      call(2_000, { keySha256s: ['k'] }),
-      call(3_000),
+      call(10 * MINUTE, { receivedAtMs: 20 * MINUTE }),
+      call(10 * MINUTE, { receivedAtMs: 35 * MINUTE, keySha256s: ['k'] }),
     ];
-    const holders = new Map([['k', [{ journey_id: 'a' }]]]);
-    expect(crowded(calls, [guessed], holders)).toBe(2);
-    expect(crowded(calls, [guessed])).toBe(3);
+    const lastAt = (at: number) => [holder('far', ['k'], at)];
+    expect(crowded(calls, near, lastAt(5 * MINUTE))).toBe(2);
+    expect(crowded(calls, near, lastAt(5 * MINUTE - 1))).toBe(1);
   });
 
   // Fails if someone links calls beside one that brought no event: a call of

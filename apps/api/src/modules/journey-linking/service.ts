@@ -24,7 +24,7 @@ import {
   journeySnapshotsOf,
   replacingStale,
 } from './diff.js';
-import { crowdedCalls, mayComeApart } from './crowded-calls.js';
+import { crowdedCalls } from './crowded-calls.js';
 import { chooseFrameBatches } from './frames.js';
 import {
   coverageOf,
@@ -40,7 +40,8 @@ import {
   findLatestRunId,
   findLinkedEventIds,
   countLiveSourcesBySurface,
-  findJourneysHoldingKeys,
+  findHoldersOfKeys,
+  findKeysOfJourneys,
   findKeysOfOpenJourneys,
   findLiveWorkspaceLinking,
   findOpenJourneyIdsByEventPage,
@@ -152,6 +153,19 @@ function tracesOf(events: readonly LinkageEvent[]): Set<string> {
   return new Set(
     events.flatMap((event) =>
       event.span === null ? [] : [event.span.traceId],
+    ),
+  );
+}
+
+/**
+ * The requests these steps decide for the rest of (`traceDeciding`): by the
+ * edge's step, or by one that shows its caller, on any surface. A browser's
+ * step is no part of the request, and decides none of it.
+ */
+function tracesDecidedBy(events: readonly LinkageEvent[]): Set<string> {
+  return tracesOf(
+    events.filter(
+      (event) => event.surface !== 'browser' && traceDeciding(event) === null,
     ),
   );
 }
@@ -1091,14 +1105,8 @@ export function createJourneyLinkingService(deps: {
     const linkable: LinkageEvent[] = [];
     for (const event of input.events)
       (rawCrawlerOf(event) === '' ? linkable : visits).push(event);
-    // A request this run links by another of its steps keeps the rest: by
-    // the edge's, or by one that shows its caller, on any surface. A
-    // browser's step is no part of the request, and keeps none of it.
-    const linkedAnyway = tracesOf(
-      linkable.filter(
-        (event) => event.surface !== 'browser' && traceDeciding(event) === null,
-      ),
-    );
+    // A request this run links by another of its steps keeps the rest.
+    const linkedAnyway = tracesDecidedBy(linkable);
     // A span may come a call before its step, or after: its trace is asked
     // for as the step's is. A log outside any trace has none to ask for.
     const undecided = [
@@ -1356,9 +1364,39 @@ export function createJourneyLinkingService(deps: {
   }
 
   /**
+   * Whether these calls, read together, keep a step that its own call, read
+   * alone, drops: an app server's, in a crawler's request that only a later
+   * call decides by another step (`withoutCrawlerVisits`). Counted by it, that
+   * call could look crowded where it fits a whole link.
+   */
+  async function keepsACrawlersStep(
+    read: ReadContext,
+    scope: WorkspaceScope,
+    calls: readonly PendingCall[],
+    eventsOf: Awaited<ReturnType<typeof linkableEventsByCall>>,
+  ): Promise<boolean> {
+    const decidedLater = new Set<string>();
+    const kept = new Set<string>();
+    for (const call of calls.toReversed()) {
+      const own = eventsOf.get(call.id) ?? [];
+      const decided = tracesDecidedBy(own);
+      for (const traceId of own.map(traceDeciding))
+        if (
+          traceId !== null &&
+          !decided.has(traceId) &&
+          decidedLater.has(traceId)
+        )
+          kept.add(traceId);
+      for (const traceId of decided) decidedLater.add(traceId);
+    }
+    const opened = await openedByCrawlers(read, scope, calls, [...kept]);
+    return opened.size > 0;
+  }
+
+  /**
    * How many of these calls, from the first, one proofs-only run may link
-   * (`crowdedCalls`): two reads of the open journeys near all of them, however
-   * many calls there are.
+   * (`crowdedCalls`): the open journeys near them and those holding their
+   * keys are each read once, however many calls there are.
    */
   async function countCrowded(
     read: ReadContext,
@@ -1375,6 +1413,13 @@ export function createJourneyLinkingService(deps: {
     const eventsOf = await timed(phases, 'readNewEventsMs', () =>
       linkableEventsByCall(read, scope, calls, settledBefore),
     );
+    if (
+      read.dropCrawlers &&
+      (await timed(phases, 'readNewEventsMs', () =>
+        keepsACrawlersStep(read, scope, calls, eventsOf),
+      ))
+    )
+      return 1;
     const [firstRange, ...moreRanges] = reach.journeys(
       [...eventsOf.values()].flat(),
     );
@@ -1410,15 +1455,20 @@ export function createJourneyLinkingService(deps: {
           keySha256s: joinKeySha256sOf(events, work.get(call.id) ?? []),
         };
       });
-      const holders = await findJourneysHoldingKeys(tx, {
+      const holders = await findHoldersOfKeys(tx, {
         ...scope,
-        journeyIds: nearby.filter(mayComeApart).map((journey) => journey.id),
+        settledBefore,
         keySha256s: [...new Set(toCount.flatMap((call) => call.keySha256s))],
+      });
+      const keys = await findKeysOfJourneys(tx, {
+        ...scope,
+        journeyIds: [...new Set(holders.map((row) => row.journey_id))],
       });
       return crowdedCalls({
         calls: toCount,
         nearby,
         holdersOf: Map.groupBy(holders, (row) => row.key_sha256),
+        keysOf: Map.groupBy(keys, (row) => row.journey_id),
         windowMs,
         eventsPerRun,
       });

@@ -18,54 +18,79 @@ export interface JourneyNearby {
   readonly end_ms: number;
   readonly last_received_at: Date;
   readonly events: number;
-  readonly proven: number;
 }
 
-/** Whether linking by proofs alone could take this journey apart: some of it is there by inference. */
-export function mayComeApart(journey: JourneyNearby): boolean {
-  return journey.proven < journey.events;
+/** A journey holding a join key, open when the first of these calls was received. */
+export interface KeyHolder {
+  readonly journey_id: string;
+  readonly last_received_at: Date;
 }
 
 /**
  * How many of these calls, in order from the first, one run may link by
  * proofs: the first, which a whole link refused, and those right behind it
- * that a whole link would refuse too, each on its own when its turn came. It
- * would for as long as the open journeys near a call, and the call, hold more
- * events than a run takes. The first call that might fit ends the run of
- * them, so none loses the inferred layer that would have had it.
+ * that linking one at a time would link by proofs too, to the same journeys.
+ * The run ends before the first call that might not be:
  *
- * The calls before it are linked by then, by proofs, so what they rebuild is
- * counted only where it stays whole: a journey sharing a key with one of
- * them, and holding a step by inference, could come apart, and its parts lie
- * out of this call's reach. The rest can only grow.
+ * - One that might fit a whole link when its turn came, which gives it the
+ *   inferred layer. It would not while the open journeys near it, and the
+ *   call, hold more events than a run takes. A journey an earlier call joins
+ *   is not counted: that call rebuilds it by proofs, which can take it apart.
+ * - One that shares a join key with an earlier call, or whose journeys share
+ *   one with that call's. Alone, each reads its own journeys; together, the
+ *   proofs would weigh all that hold the key at once, and may judge it another
+ *   way, as where two people sent it.
+ * - One joining a journey that had settled by the time it was received. The
+ *   run reads what is open from its first call, so it would reopen that
+ *   journey, and proofs alone would drop its guessed steps.
  */
 export function crowdedCalls(input: {
   readonly calls: readonly CallToCount[];
   readonly nearby: readonly JourneyNearby[];
-  /** The journeys nearby that `mayComeApart` holding each of the calls' keys. */
-  readonly holdersOf: ReadonlyMap<
+  /** The open journeys holding each of the calls' keys. */
+  readonly holdersOf: ReadonlyMap<string, readonly KeyHolder[]>;
+  /** Every key each of those journeys holds. */
+  readonly keysOf: ReadonlyMap<
     string,
-    readonly { readonly journey_id: string }[]
+    readonly { readonly key_sha256: string }[]
   >;
   readonly windowMs: number;
   readonly eventsPerRun: number;
 }): number {
-  const { calls, nearby, holdersOf, windowMs, eventsPerRun } = input;
+  const { calls, nearby, holdersOf, keysOf, windowMs, eventsPerRun } = input;
   const [first, ...behind] = calls;
   // A call with no event of its own is one a proof may have nothing to join
   // by (frames alone): it is tried, and reported, by itself.
   if (first === undefined || first.newEvents === 0)
     return Math.min(calls.length, 1);
+  const joinedBy = (call: CallToCount) =>
+    call.keySha256s.flatMap((key) => holdersOf.get(key) ?? []);
+  const keysReached = (call: CallToCount, joined: readonly KeyHolder[]) => [
+    ...call.keySha256s,
+    ...joined.flatMap(({ journey_id }) =>
+      (keysOf.get(journey_id) ?? []).map((row) => row.key_sha256),
+    ),
+  ];
   const rebuilt = new Set<string>();
-  const rebuildAt = (call: CallToCount) => {
-    for (const key of call.keySha256s)
-      for (const holder of holdersOf.get(key) ?? [])
-        rebuilt.add(holder.journey_id);
+  const reached = new Set<string>();
+  const take = (keys: readonly string[], joined: readonly KeyHolder[]) => {
+    for (const key of keys) reached.add(key);
+    for (const { journey_id } of joined) rebuilt.add(journey_id);
   };
-  rebuildAt(first);
+  const firstJoins = joinedBy(first);
+  take(keysReached(first, firstJoins), firstJoins);
   let crowded = 1;
   for (const call of behind) {
     const settledBeforeMs = call.receivedAtMs - windowMs;
+    const joined = joinedBy(call);
+    const keys = keysReached(call, joined);
+    if (
+      keys.some((key) => reached.has(key)) ||
+      joined.some(
+        (journey) => journey.last_received_at.getTime() < settledBeforeMs,
+      )
+    )
+      return crowded;
     let held = call.newEvents;
     for (const journey of nearby)
       if (
@@ -78,7 +103,7 @@ export function crowdedCalls(input: {
       )
         held += journey.events;
     if (held <= eventsPerRun) return crowded;
-    rebuildAt(call);
+    take(keys, joined);
     crowded += 1;
   }
   return crowded;

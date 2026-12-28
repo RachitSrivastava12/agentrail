@@ -618,6 +618,38 @@ export function findKeysOfOpenJourneys(
   );
 }
 
+/** The open journeys holding each of these join keys, by its SHA-256, a row a key and journey. */
+export function findHoldersOfKeys(
+  executor: DatabaseExecutor,
+  input: Parameters<typeof openJourneysHoldingKeys>[1],
+) {
+  return readInChunks(input.keySha256s, IDS_PER_READ, (keySha256s) =>
+    openJourneysHoldingKeys(executor, { ...input, keySha256s })
+      .select([
+        'linked_journey_keys.key_sha256',
+        'linked_journey_keys.journey_id',
+        'linked_journeys.last_received_at',
+      ])
+      .execute(),
+  );
+}
+
+/** Every join key these journeys hold, by its SHA-256, a row a key and journey. */
+export function findKeysOfJourneys(
+  executor: DatabaseExecutor,
+  input: WorkspaceScope & { readonly journeyIds: readonly string[] },
+) {
+  return readInChunks(input.journeyIds, IDS_PER_READ, (journeyIds) =>
+    executor
+      .selectFrom('linked_journey_keys')
+      .select(['journey_id', 'key_sha256'])
+      .where('org_id', '=', input.orgId)
+      .where('workspace_id', '=', input.workspaceId)
+      .where('journey_id', '=', sql<string>`any(${journeyIds}::text[])`)
+      .execute(),
+  );
+}
+
 /**
  * Open journeys (received at or after the cutoff) holding one of these join
  * keys, by their SHA-256, a page at a time: those a new event joins through
@@ -636,29 +668,6 @@ export function findOpenJourneyIdsByKeyPage(
   if (input.after !== null)
     query = query.where('linked_journeys.id', '>', input.after);
   return query.orderBy('linked_journeys.id').limit(input.limit).execute();
-}
-
-/**
- * Of these open journeys, those holding one of these join keys, by its
- * SHA-256, a row a key. The journeys are ones a run has just read as open.
- */
-export function findJourneysHoldingKeys(
-  executor: DatabaseExecutor,
-  input: WorkspaceScope & {
-    readonly journeyIds: readonly string[];
-    readonly keySha256s: readonly string[];
-  },
-) {
-  return readInChunks(input.journeyIds, IDS_PER_READ, (journeyIds) =>
-    executor
-      .selectFrom('linked_journey_keys')
-      .select(['key_sha256', 'journey_id'])
-      .where('org_id', '=', input.orgId)
-      .where('workspace_id', '=', input.workspaceId)
-      .where('journey_id', '=', sql<string>`any(${journeyIds}::text[])`)
-      .where('key_sha256', '=', sql<string>`any(${input.keySha256s}::text[])`)
-      .execute(),
-  );
 }
 
 /**
@@ -716,14 +725,7 @@ export function findOpenJourneysNearPage(
   ...args: Parameters<typeof openJourneysNear>
 ) {
   return openJourneysNear(...args)
-    .select([
-      'id',
-      'start_ms',
-      'end_ms',
-      'last_received_at',
-      'events',
-      'proven',
-    ])
+    .select(['id', 'start_ms', 'end_ms', 'last_received_at', 'events'])
     .execute();
 }
 
