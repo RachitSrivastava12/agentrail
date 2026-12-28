@@ -268,7 +268,7 @@ function lastAttemptSentence(
     case 'stopped': {
       const quote = last.stoppedBy?.trim();
       if (!quote) return 'Its last attempt was stopped by the product.';
-      return `Its last attempt was stopped by the product: ${quote.endsWith('.') ? quote : `${quote}.`}`;
+      return `Its last attempt was stopped by the product: ${/[.!?]$/u.test(quote) ? quote : `${quote}.`}`;
     }
     default:
       return 'Its last attempt could not be made on this surface.';
