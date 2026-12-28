@@ -3,21 +3,33 @@ import {
   ApplicationError,
   translateDatabaseError,
 } from '../../errors/index.js';
-import type { ToolHandler, ToolOutcome } from './tool-kit.js';
+import type { AgentTool } from './definition.js';
+import {
+  UNTRUSTED_NOTICE,
+  type ToolHandler,
+  type ToolOutcome,
+} from './tool-kit.js';
 
 /**
  * One tool call, shared by the MCP server and Ask Agentrail. A refusal the
  * caller can act on is the tool's answer, in its own words -- a database
  * conflict too, translated as the REST error handler translates it; anything
- * else is a failure and throws, for the caller to report once.
+ * else is a failure and throws, for the caller to report once. For tools
+ * declared `third_party`, the notice is appended to the summary line so both
+ * MCP and Ask Agentrail receive it while keeping the `summary + '\n\n' + JSON`
+ * framing intact.
  */
 export async function runTool(
+  tool: Pick<AgentTool, 'content'>,
   handler: ToolHandler,
   context: OrganizationAccessContext,
   args: Record<string, unknown>,
 ): Promise<ToolOutcome> {
   try {
-    return await handler(context, args);
+    const outcome = await handler(context, args);
+    return outcome.kind === 'result' && tool.content === 'third_party'
+      ? { ...outcome, summary: `${outcome.summary} ${UNTRUSTED_NOTICE}` }
+      : outcome;
   } catch (error) {
     const refusal = translateDatabaseError(error);
     if (refusal instanceof ApplicationError && refusal.statusCode < 500) {

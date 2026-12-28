@@ -43,3 +43,8 @@ workflow for a route or tool change is the `agent-surface` skill.
   `apps/api/agent-tools-changes.md`; CI fails on one that is not. Name it in
   the pull request description too.
 - Setting a tool's `chat` needs product approval.
+- Every tool declares `content: 'workspace' | 'third_party'`. Set `'third_party'`
+  whenever the result can quote text from a page, an agent, customer traffic,
+  a repository or another external source; `runTool` appends the untrusted
+  content notice to its summary line and the MCP server sets
+  `_meta['co.agentrail/untrustedContent']`.

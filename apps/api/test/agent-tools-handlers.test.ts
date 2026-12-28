@@ -17,8 +17,15 @@ import {
 } from '../src/modules/agent-tools/handlers.js';
 import {
   createAgentMcpServer,
+  UNTRUSTED_CONTENT_META,
   type McpCallState,
 } from '../src/modules/agent-tools/mcp-server.js';
+import { runTool } from '../src/modules/agent-tools/tool-call.js';
+import {
+  result as toolResult,
+  UNTRUSTED_NOTICE,
+} from '../src/modules/agent-tools/tool-kit.js';
+import { WEB_APP_URL_META } from '../src/modules/agent-tools/views.js';
 import { readPatchFilePage } from '../src/modules/simulations/patch-parsing.js';
 import { readArchivePage } from '../src/modules/simulations/workspace-archive-reading.js';
 import { buildWorkflowContent } from '../src/modules/workflows/workflow-content.js';
@@ -647,7 +654,6 @@ describe('journeys and alerts tool handlers', () => {
     });
     expect(moved).toMatchObject({
       kind: 'result',
-      untrusted: true,
       data: { movedTo: 'j-target' },
     });
     expect(moved?.kind === 'result' ? moved.summary : '').toContain(
@@ -664,7 +670,7 @@ describe('journeys and alerts tool handlers', () => {
       workspaceId,
       journeyId: 'j-1',
     });
-    expect(steps).toMatchObject({ kind: 'result', untrusted: true });
+    expect(steps).toMatchObject({ kind: 'result' });
     expect(calls[0]).toEqual({
       method: 'steps',
       args: [context, { workspaceId, journeyId: 'j-1' }, { limit: 50 }],
@@ -773,7 +779,7 @@ describe('journeys and alerts tool handlers', () => {
       stopId,
       period: '24h',
     });
-    expect(stop).toMatchObject({ kind: 'result', untrusted: true });
+    expect(stop).toMatchObject({ kind: 'result' });
     expect(calls[1]).toEqual({
       method: 'stop',
       args: [
@@ -793,7 +799,7 @@ describe('journeys and alerts tool handlers', () => {
       stopId,
       limit: 10,
     });
-    expect(journeys).toMatchObject({ kind: 'result', untrusted: true });
+    expect(journeys).toMatchObject({ kind: 'result' });
     expect(calls[3]).toEqual({
       method: 'stopJourneys',
       args: [context, { workspaceId, stopId }, { period: '7d', limit: 10 }],
@@ -808,5 +814,108 @@ describe('journeys and alerts tool handlers', () => {
       false,
     );
     expect(tool?.input.safeParse({ workspaceId, q: '400' }).success).toBe(true);
+  });
+});
+
+describe('third-party content notice and MCP metadata', () => {
+  const toolByName = (name: string) => {
+    const found = agentTools.find((tool) => tool.name === name);
+    if (!found) throw new Error(`Tool ${name} missing from catalog`);
+    return found;
+  };
+
+  // Fails if someone stops runTool appending the notice to third_party tool
+  // summaries, duplicates it, or appends it to workspace tools.
+  it('appends the notice once on the summary line for third_party tools and omits it for workspace tools', async () => {
+    const thirdParty = await runTool(
+      toolByName('simulations_get_scenario'),
+      () =>
+        Promise.resolve(
+          toolResult('The scenario and its current text.', { id: 's-1' }),
+        ),
+      context,
+      {},
+    );
+    expect(thirdParty).toEqual({
+      kind: 'result',
+      summary: `The scenario and its current text. ${UNTRUSTED_NOTICE}`,
+      data: { id: 's-1' },
+    });
+    if (thirdParty.kind !== 'result') throw new Error('expected result');
+    expect(thirdParty.summary).not.toContain('\n\n');
+    expect(thirdParty.summary.split(UNTRUSTED_NOTICE)).toHaveLength(2);
+
+    const workspace = await runTool(
+      toolByName('topics_list'),
+      () => Promise.resolve(toolResult('1 topic.', { items: [] })),
+      context,
+      {},
+    );
+    expect(workspace).toEqual({
+      kind: 'result',
+      summary: '1 topic.',
+      data: { items: [] },
+    });
+  });
+
+  // Fails if someone drops _meta['co.agentrail/untrustedContent'], lets it
+  // overwrite co.agentrail/webAppUrl on simulations_get_run, or adds extra
+  // keys to structuredContent.
+  it('sets _meta untrustedContent for third_party tools, merges it with webAppUrl, and keeps structuredContent clean', async () => {
+    const stubHandler: ToolHandler = () =>
+      Promise.resolve(toolResult('Summary line.', { ok: true }));
+    const server = createAgentMcpServer({
+      context: { ...context, role: 'admin' },
+      readOnly: false,
+      tools: agentTools,
+      handlers: Object.fromEntries(
+        agentTools.map((tool) => [tool.name, stubHandler]),
+      ),
+      state: {},
+      views: { 'simulation-run': '<html></html>' },
+      agentrailFeedback: false,
+      sdkSetup: false,
+      webAppUrl: 'https://app.example.com',
+    });
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const client = new Client({ name: 'content-meta-test', version: '0.0.0' });
+    await client.connect(clientTransport);
+
+    try {
+      const scenario = await client.callTool({
+        name: 'simulations_get_scenario',
+        arguments: { scenarioId: run.runId },
+      });
+      expect(scenario._meta).toEqual({ [UNTRUSTED_CONTENT_META]: true });
+      expect(scenario.structuredContent).toEqual({ ok: true });
+      const scenarioText =
+        (scenario.content as { type: string; text: string }[])[0]?.text ?? '';
+      expect(scenarioText.split('\n\n')[0]).toBe(
+        `Summary line. ${UNTRUSTED_NOTICE}`,
+      );
+
+      const runResult = await client.callTool({
+        name: 'simulations_get_run',
+        arguments: { runId: run.runId },
+      });
+      expect(runResult._meta).toEqual({
+        [WEB_APP_URL_META]: 'https://app.example.com',
+        [UNTRUSTED_CONTENT_META]: true,
+      });
+      expect(runResult.structuredContent).toEqual({ ok: true });
+
+      const topics = await client.callTool({
+        name: 'topics_list',
+        arguments: {},
+      });
+      expect(topics._meta).toBeUndefined();
+      const topicsText =
+        (topics.content as { type: string; text: string }[])[0]?.text ?? '';
+      expect(topicsText.split('\n\n')[0]).toBe('Summary line.');
+    } finally {
+      await client.close();
+    }
   });
 });
