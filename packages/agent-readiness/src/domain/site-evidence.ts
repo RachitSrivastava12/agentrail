@@ -258,7 +258,7 @@ export function modelInput(
 }
 
 /**
- * The evidence a link question reads: the site, the homepage's status, the
+ * The evidence `public-api-docs` reads: the site, the homepage's status, the
  * facts code found and the homepage's real links, without visible page text.
  * Only for a readable homepage.
  */

@@ -4,11 +4,13 @@ import { xmlText } from '../../domain/xml-text.js';
 import type { ClefQuestion } from '../../ports/clef.js';
 
 /**
- * The closed questions some readiness checks are judged by. Version 2 of the
- * two link questions (`public-api-docs`, `developer-portal`) reads the
- * homepage's real links alone, and version 2 of `onboarding-signals` reads the
- * full homepage evidence with site values escaped for XML tags; version 1 was
- * measured on the captured sites with a published verdict (2026-10-11).
+ * The closed questions some readiness checks are judged by. Version 1 of
+ * `public-api-docs` and `developer-portal` was measured on the captured sites
+ * with a published verdict (2026-10-11). Version 2 of `public-api-docs` reads
+ * the homepage's real links alone, and version 2 of `onboarding-signals` reads
+ * the full homepage evidence with site values escaped for XML tags.
+ * `developer-portal` stays at version 1, on the full evidence as the site
+ * wrote it: on links alone, a site that gives out keys by email passed.
  * A change of wording or input is a new version: the id and version are stored
  * with every answer.
  */
@@ -36,7 +38,7 @@ export const CHECK_QUESTIONS = {
   },
   'developer-portal': {
     id: 'developer-portal',
-    version: 2,
+    version: 1,
     question: {
       type: 'noul',
       instructions:
@@ -60,8 +62,8 @@ export const CHECK_QUESTIONS = {
 
 /**
  * What Clef reads: the system line, then the homepage evidence as one
- * document. Callers pass site evidence whose fields are already escaped with
- * `xmlText` so section separators stay readable.
+ * document. Callers escape the evidence's fields with `xmlText` themselves, so
+ * section separators stay readable; `developer-portal` alone does not.
  */
 export function checkQuestionState(site: string, input: string): string {
   return `${CHECK_QUESTIONS_SYSTEM}\n\n<document>\n<source>homepage of ${xmlText(site)}</source>\n<document_content>\n${input}\n</document_content>\n</document>`;

@@ -68,10 +68,17 @@ export interface ReadinessCheckAnswersService {
   ): Promise<ReadinessCheckAnswers>;
 }
 
-const LINK_ONLY_QUESTIONS: ReadonlySet<ReadinessCheckQuestion> = new Set([
-  'public-api-docs',
-  'developer-portal',
-]);
+/** What each question reads of the homepage. */
+const QUESTION_INPUT: Readonly<
+  Record<ReadinessCheckQuestion, (evidence: ReadableSiteEvidence) => string>
+> = {
+  'public-api-docs': (evidence) => linkInput(evidence, xmlText),
+  // Links cannot show whether a developer gets keys without emailing anyone;
+  // the page's text can ("Join the waitlist"). Read as version 1 was measured:
+  // the text is as the site wrote it, unescaped.
+  'developer-portal': (evidence) => modelInput(evidence),
+  'onboarding-signals': (evidence) => modelInput(evidence, xmlText),
+};
 
 /** Why nothing was asked, in words the check's sentence shows. */
 function notAsked(
@@ -106,15 +113,12 @@ export function createReadinessCheckAnswersService(deps: {
 
     ask(key, evidence, lastAttempt) {
       const question = CHECK_QUESTIONS[key];
-      const input = LINK_ONLY_QUESTIONS.has(key)
-        ? linkInput(evidence, xmlText)
-        : modelInput(evidence, xmlText);
       return askClosedQuestion(deps.decider, {
         model: deps.models[key],
         asked: `${question.id}@${String(question.version)}`,
         question: question.question,
         offered: question.answers,
-        state: checkQuestionState(evidence.site, input),
+        state: checkQuestionState(evidence.site, QUESTION_INPUT[key](evidence)),
         lastAttempt,
       });
     },

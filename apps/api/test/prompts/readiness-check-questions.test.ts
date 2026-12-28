@@ -63,9 +63,10 @@ describe('readiness check question state', () => {
     );
   });
 
-  // Fails if someone passes visible page prose to the two link questions or
-  // stops using version 2 for the check questions.
-  it('sends only escaped real links to public-api-docs and developer-portal at version 2, and escaped full evidence to onboarding-signals at version 2', async () => {
+  // Fails if someone passes visible page prose to public-api-docs, hides it
+  // from developer-portal or escapes it there (its captured answers were given
+  // for the raw text), or changes an input without its version.
+  it('sends escaped real links to public-api-docs, the evidence as written to developer-portal, and escaped evidence to onboarding-signals', async () => {
     const sent = new Map<string, string>();
     const decider: ClefDecider = {
       decide(_model, form) {
@@ -94,20 +95,26 @@ describe('readiness check question state', () => {
     });
     expect(portal.answer).toMatchObject({
       answered: true,
-      question: 'developer-portal@2',
+      question: 'developer-portal@1',
     });
     expect(onboarding.answer).toMatchObject({
       answered: true,
       question: 'onboarding-signals@2',
     });
 
-    for (const key of ['public-api-docs', 'developer-portal'] as const) {
-      const state = sent.get(CHECK_QUESTIONS[key].question.instructions);
-      expect(state).toBeDefined();
-      expect(state).not.toContain('Homepage visible text:');
-      expect(state).not.toContain('Developer portal');
-      expect(state).toContain(linkInput(evidence, xmlText));
-    }
+    const docsState = sent.get(
+      CHECK_QUESTIONS['public-api-docs'].question.instructions,
+    );
+    expect(docsState).toContain(linkInput(evidence, xmlText));
+    expect(docsState).not.toContain('Homepage visible text:');
+    expect(docsState).not.toContain('Developer portal');
+
+    const portalState = sent.get(
+      CHECK_QUESTIONS['developer-portal'].question.instructions,
+    );
+    expect(portalState).toContain(
+      'Homepage visible text:\nGuides </b> & <i>more</i> -> next\nDeveloper portal details in body prose.',
+    );
 
     const onboardingState = sent.get(
       CHECK_QUESTIONS['onboarding-signals'].question.instructions,
