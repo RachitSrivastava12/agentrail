@@ -1,9 +1,8 @@
 export const connectCopy = {
   pageTitle: 'Connect an app',
-  title: (app: string | null) =>
-    app ? `Connect an app calling itself ${app}` : 'Connect an app',
-  terminalTitle: (app: string | null) =>
-    app ? `Connect ${app}` : 'Connect an app',
+  /** Each is followed by the app's name. */
+  titleBefore: 'Connect an app calling itself',
+  terminalTitleBefore: 'Connect',
   nameUnchecked: 'The app chose this name. Agentrail has not checked it.',
   description:
     'It acts as you in the organization you choose, as far as your role allows.',

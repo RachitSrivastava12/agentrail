@@ -106,11 +106,21 @@ function Approval({ uid, request }: { uid: string; request: ConnectRequest }) {
   const device = request.userCode !== null;
   // A sign-in with a code is the CLI's, or an app the sign-in server's own
   // code page has just named as unchecked. Any other app chose its own name.
-  const title = device ? copy.terminalTitle : copy.title;
+  const titleBefore = device ? copy.terminalTitleBefore : copy.titleBefore;
   return (
     <PagePanel
       className="wrap-anywhere"
-      title={title(request.app.name)}
+      title={
+        request.app.name === null ? (
+          copy.pageTitle
+        ) : (
+          <>
+            {titleBefore}{' '}
+            {/* A paragraph of its own: bidi characters in the name stay in it. */}
+            <bdi className="inline-block">{request.app.name}</bdi>
+          </>
+        )
+      }
       description={copy.description}
       aria-busy={answer.busy}
       footer={
@@ -135,7 +145,7 @@ function Approval({ uid, request }: { uid: string; request: ConnectRequest }) {
         </>
       }
     >
-      {request.app.name && !device ? (
+      {request.app.name !== null && !device ? (
         <p className="text-[13px] font-medium">{copy.nameUnchecked}</p>
       ) : null}
       <SignedInAs uid={uid} locked={answer.busy} />

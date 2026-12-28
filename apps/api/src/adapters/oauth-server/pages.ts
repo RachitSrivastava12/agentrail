@@ -1,5 +1,7 @@
 import type { ErrorOut, KoaContextWithOIDC } from 'oidc-provider';
 
+import { usableAppName } from '../../ports/connected-app-auth-server.js';
+
 /**
  * The pages the sign-in server renders itself: the CLI's code
  * pages, the page after it, and the error page. Plain HTML in the web app's
@@ -22,6 +24,8 @@ const STYLE = `
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--fg); font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; padding: 16px; }
   main { width: 100%; max-width: 420px; }
   h1 { font-size: 20px; margin: 0 0 8px; overflow-wrap: anywhere; }
+  /* A paragraph of its own: bidi characters in the name stay in it. */
+  bdi { display: inline-block; max-width: 100%; }
   p { margin: 0 0 16px; color: var(--muted); }
   .code { font: 600 24px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 2px; color: var(--fg); margin: 0 0 16px; }
   form input[type="text"] { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--fg); margin: 0 0 12px; text-transform: uppercase; }
@@ -88,10 +92,14 @@ function otherApp(client: DeviceClient): { heading: string; note: string } {
   const site = URL.parse(client.clientId)?.host;
   const from =
     site === undefined ? '' : ` Its details come from ${escape(site)}.`;
-  return client.clientName === undefined
-    ? { heading: 'an app', note: `The app gave no name.${from}` }
+  const name = usableAppName(client.clientName);
+  return name === undefined
+    ? {
+        heading: 'an app',
+        note: `The app gave no name Agentrail can show.${from}`,
+      }
     : {
-        heading: `an app calling itself <bdi>${escape(client.clientName)}</bdi>`,
+        heading: `an app calling itself <bdi>${escape(name)}</bdi>`,
         note: `The app chose this name. Agentrail has not checked it.${from}`,
       };
 }

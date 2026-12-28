@@ -55,6 +55,7 @@ async function renderRequest(app: ConnectRequest['app'], userCode?: string) {
       },
     ],
   };
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -74,6 +75,15 @@ async function renderRequest(app: ConnectRequest['app'], userCode?: string) {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+});
+
+// Fails if someone puts the name back in the heading's own text, where
+// right-to-left characters in it would reorder the words around it.
+it('keeps a name apart from the words around it', async () => {
+  const name = '\u202eelpmaxE';
+  await renderRequest({ name, returnHost: 'agent.example.com' });
+
+  expect(container.querySelector('h1 bdi')?.textContent).toBe(name);
 });
 
 // Fails if someone titles an app that registered itself as if Agentrail knew
