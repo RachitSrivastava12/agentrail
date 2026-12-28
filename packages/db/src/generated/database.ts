@@ -407,6 +407,7 @@ export type MembershipStatus = 'active' | 'inactive';
 export type ModelSpendFeature =
   | 'brand_discovery'
   | 'brand_research'
+  | 'connector_kit'
   | 'sdk_setup'
   | 'simulations'
   | 'workflow_generation';
