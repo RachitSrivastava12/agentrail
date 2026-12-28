@@ -404,7 +404,7 @@ describe('a download held to progress instead of the deadline', () => {
   });
 });
 
-describe('HTTP request receive timeout and Fastify lifecycle hardening', () => {
+describe('HTTP request receive timeout and Fastify lifecycle', () => {
   const uncaught: unknown[] = [];
   const recordUncaught = (error: unknown) => uncaught.push(error);
   beforeEach(() => {
