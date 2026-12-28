@@ -157,6 +157,8 @@ minimumReleaseAgeExclude:
   - agentrail-core@0.7.0
   - agentrail-edge@0.7.0
   - agentrail-node@0.7.0
+  - agentrail-core@0.8.0
+  - agentrail-node@0.8.0
   - pg-protocol@1.16.0
   - pg@8.23.0
   - cross-spawn@7.1.2
