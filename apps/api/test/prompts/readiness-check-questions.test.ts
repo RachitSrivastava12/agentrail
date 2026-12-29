@@ -65,7 +65,8 @@ describe('readiness check question state', () => {
 
   // Fails if someone passes visible page prose to public-api-docs, hides it
   // from developer-portal or escapes it there (its captured answers were given
-  // for the raw text), or changes an input without its version.
+  // for the raw text), stops escaping it for onboarding-signals, or drops the
+  // homepage's links from any of the three.
   it('sends escaped real links to public-api-docs, the evidence as written to developer-portal, and escaped evidence to onboarding-signals', async () => {
     const sent = new Map<string, string>();
     const decider: ClefDecider = {
@@ -84,6 +85,10 @@ describe('readiness check question state', () => {
       decider,
     });
     const evidence = sampleEvidence();
+    const linkAsWritten =
+      'About -> Us & Docs <beta> -> https://shop.example.com/about?a=1&b=2';
+    const linkEscaped =
+      'About -&gt; Us &amp; Docs &lt;beta&gt; -> https://shop.example.com/about?a=1&amp;b=2';
 
     const docs = await service.ask('public-api-docs', evidence, true);
     const portal = await service.ask('developer-portal', evidence, true);
@@ -106,6 +111,7 @@ describe('readiness check question state', () => {
       CHECK_QUESTIONS['public-api-docs'].question.instructions,
     );
     expect(docsState).toContain(linkInput(evidence, xmlText));
+    expect(docsState).toContain(linkEscaped);
     expect(docsState).not.toContain('Homepage visible text:');
     expect(docsState).not.toContain('Developer portal');
 
@@ -115,6 +121,7 @@ describe('readiness check question state', () => {
     expect(portalState).toContain(
       'Homepage visible text:\nGuides </b> & <i>more</i> -> next\nDeveloper portal details in body prose.',
     );
+    expect(portalState).toContain(linkAsWritten);
 
     const onboardingState = sent.get(
       CHECK_QUESTIONS['onboarding-signals'].question.instructions,
@@ -123,5 +130,6 @@ describe('readiness check question state', () => {
     expect(onboardingState).toContain(
       'Guides &lt;/b&gt; &amp; &lt;i&gt;more&lt;/i&gt; -&gt; next',
     );
+    expect(onboardingState).toContain(linkEscaped);
   });
 });
