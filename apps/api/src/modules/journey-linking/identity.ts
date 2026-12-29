@@ -345,7 +345,6 @@ const WIRE_MEASURED_HARNESSES: ReadonlySet<string> = new Set([
   'Antigravity',
   'Claude Code',
   'Codex',
-  'Cursor',
   'OpenCode',
 ]);
 
@@ -374,17 +373,18 @@ function hasSecFetch(step: ActorStep): boolean {
 function browserHarnessEdgeContradicted(step: ActorStep): boolean {
   if (step.surface !== 'edge') return false;
   const ja4 = step.actor.network?.ja4 ?? null;
+  let alpn = '';
   if (ja4 !== null && ja4.length >= 10) {
     const tlsVersion = ja4.slice(0, 3).toLowerCase();
     const sniIndicator = ja4.charAt(3).toLowerCase();
-    const alpn = ja4.slice(8, 10).toLowerCase();
+    alpn = ja4.slice(8, 10).toLowerCase();
     if (tlsVersion === 't10' || tlsVersion === 't11' || sniIndicator === 'i')
       return true;
-    if (alpn === '00' && step.actor.transport !== null && !hasSecFetch(step))
-      return true;
   }
+  // Any non-OPTIONS edge step (or an ALPN=00 OPTIONS step) with captured
+  // headers that sent no Sec-Fetch-* contradicts a modern desktop browser.
   return (
-    step.method !== 'OPTIONS' &&
+    (step.method !== 'OPTIONS' || alpn === '00') &&
     step.actor.transport !== null &&
     !hasSecFetch(step)
   );
@@ -410,18 +410,18 @@ function declaredContradictionOf(
   steps: readonly ActorStep[],
   read: JourneyBehaviour,
 ): string | null {
+  if (checkedName(name, steps)) return null;
   if (wireOf(read) === 'no_match') {
     const mcpClientSteps = steps.filter(
       (step) =>
         step.surface === 'mcp' &&
         step.method === 'POST' &&
-        agentOfClient(step.actor.client)?.name === name &&
-        agentOfUserAgent(step.actor.userAgent, ['harness'])?.agent.name !==
-          name,
+        agentOfClient(step.actor.client)?.name === name,
     );
     if (mcpClientSteps.length > 0) {
       const contradictions = mcpClientSteps.map((step) => {
         const ua = step.actor.userAgent;
+        if (agentOfUserAgent(ua, ['harness'])?.agent.name === name) return null;
         const library = agentOfUserAgent(ua, ['library'])?.agent.name ?? null;
         if (library === 'curl') return library;
         if (library !== null && WIRE_MEASURED_HARNESSES.has(name))

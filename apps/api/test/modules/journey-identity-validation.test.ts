@@ -153,6 +153,45 @@ describe('declared harness behavioural validation', () => {
       wire: 'no_match',
     });
 
+    // Cursor (`cursor-vscode` / `Cursor`) on Node `undici` stays declared (soft tier), never conflict.
+    for (const client of ['cursor-vscode', 'Cursor'] as const) {
+      const cursorOnNode = readIdentity(
+        [
+          step(
+            { client, userAgent: 'node' },
+            { surface: 'mcp', kind: 'mcp.initialize', method: 'POST' },
+          ),
+        ],
+        NO_MATCH_WIRE,
+      );
+      expect(cursorOnNode.listHarness).toBe('Cursor');
+      expect(cursorOnNode.view?.disagreement).toBeNull();
+      expect(cursorOnNode.view?.harnessState).toMatchObject({
+        state: 'named',
+        wire: 'no_match',
+      });
+    }
+
+    // Multi-step MCP journey: one conforming harness-UA step prevents flagging a conflict.
+    const mixedMultiStep = readIdentity(
+      [
+        step(
+          {
+            client: 'claude-code',
+            userAgent: 'claude-code/2.3.0 (sdk-cli)',
+          },
+          { id: 'e1', surface: 'mcp', kind: 'mcp.initialize', method: 'POST' },
+        ),
+        step(
+          { client: 'claude-code', userAgent: 'node' },
+          { id: 'e2', surface: 'mcp', kind: 'tool.call', method: 'POST' },
+        ),
+      ],
+      NO_MATCH_WIRE,
+    );
+    expect(mixedMultiStep.listHarness).toBe('Claude Code');
+    expect(mixedMultiStep.view?.disagreement).toBeNull();
+
     // A wire-measured harness shipping a new version with its own UA stays declared (soft tier).
     const claudeVersionDrift = readIdentity(
       [
@@ -246,6 +285,24 @@ describe('declared harness behavioural validation', () => {
     expect(genuineClaudeDesktop.listHarness).toBe('Claude Desktop');
     expect(genuineClaudeDesktop.view?.disagreement).toBeNull();
 
+    // Verified Web Bot Auth signature outranks heuristic edge header checks.
+    const verifiedManus = readIdentity([
+      step({
+        userAgent: `${CHROME} Manus-User/1.0`,
+        signature: {
+          agent: 'https://api.manus.im',
+          keyId: 'k1',
+          outcome: 'verified',
+        },
+        transport: {
+          headerNames: 'accept,accept-encoding,host,user-agent',
+          acceptEncoding: 'gzip, br',
+        },
+      }),
+    ]);
+    expect(verifiedManus.listHarness).toBe('Manus');
+    expect(verifiedManus.view?.disagreement).toBeNull();
+
     // When edge captured neither JA4 nor headers, abstain cleanly.
     const noHeadersCaptured = readIdentity([
       step({ userAgent: CLAUDE_DESKTOP }),
@@ -310,5 +367,41 @@ describe('declared harness behavioural validation', () => {
     ]);
     expect(oauthHybrid.listHarness).toBe('Codex');
     expect(oauthHybrid.view?.disagreement).toBeNull();
+  });
+
+  // This test fails if someone writes newly added harness rules into legacy
+  // `detail.behaviour.harness`, breaking strict `storedBehaviourSchema` reads
+  // on older API tasks during a rolling deploy or rollback, or drops them from
+  // `detail.identity` / `behaviourView`.
+  it('omits newly added harness rules from legacy storedBehaviour while preserving observed identity', () => {
+    const opencodeRead: JourneyBehaviour = {
+      harness: {
+        kind: 'named',
+        name: 'OpenCode',
+        rule: 'opencode-mcp-ordered',
+        measuredOn: '2.6.7',
+        evidenceEventIds: ['e1'],
+      },
+      mixed: null,
+      wire: { state: 'matched', read: 1, matched: 1, harness: 'OpenCode' },
+      model: null,
+    };
+    const steps = [
+      step(
+        { client: 'opencode', userAgent: 'opencode/2.6.7' },
+        { surface: 'mcp', kind: 'mcp.server/discover', method: 'POST' },
+      ),
+    ];
+    const identity = identityOf(steps, opencodeRead, steps);
+    const stored = storedBehaviourOf(opencodeRead, identity.actor, steps);
+    const view = behaviourView(stored, storedIdentityOf(identity));
+    expect(stored.harness).toBeNull();
+    expect(view?.harness).toEqual({ name: 'OpenCode', basis: 'observed' });
+    expect(view?.harnessState).toMatchObject({
+      state: 'named',
+      wire: 'matched',
+      alsoDeclared: true,
+      row: { name: 'OpenCode', measuredOn: '2.6.7' },
+    });
   });
 });

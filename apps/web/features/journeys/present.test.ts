@@ -275,6 +275,27 @@ describe('who built the agent, as the journey’s header says it', () => {
     expect(
       whoBuilt(
         behaviour({
+          ...named('declared'),
+          harnessState: {
+            state: 'named',
+            names: ['acme-agent'],
+            versions: ['1.0.0'],
+            wire: 'matched',
+            row: { name: 'Codex', measuredOn: '0.166.0' },
+            alsoDeclared: false,
+          },
+          wireReading: reading({
+            state: 'matched',
+            read: 4,
+            matched: 4,
+            harness: 'Codex',
+          }),
+        }),
+      ).wireUnconfirmed,
+    ).toBe(false);
+    expect(
+      whoBuilt(
+        behaviour({
           ...named('verified'),
           wireReading: reading({ state: 'no_match', read: 4 }),
         }),
