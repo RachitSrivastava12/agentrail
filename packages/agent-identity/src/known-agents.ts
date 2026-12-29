@@ -285,7 +285,7 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
   entry('Meta AI', 'fetcher', 'Meta', { userAgent: ['meta-externalfetcher'] }),
   /* Mistral, https://docs.mistral.ai/robots: "for user actions in Vibe". */
   entry('Mistral', 'fetcher', 'Mistral', { userAgent: ['MistralAI-User'] }),
-  /* OpenCode web fetch tool, seen in live traffic as `Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OpenCode-User/1.0; +https://opencode.ai`. */
+  /* OpenCode web fetch tool, seen in live traffic as `OpenCode-User/1.0`. */
   entry('OpenCode', 'fetcher', 'Anomaly', { userAgent: ['OpenCode-User'] }),
   /* DuckDuckGo, https://duckduckgo.com/duckduckgo-help-pages/results/duckassistbot: real-time fetches for an answer, never training; Cloudflare files it as an AI Assistant. */
   entry('DuckDuckGo Assist', 'fetcher', 'DuckDuckGo', {
